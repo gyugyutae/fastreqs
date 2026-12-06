@@ -78,7 +78,7 @@ class RequirementController:
         Args:
             workspace_id: Slack 워크스페이스 ID.
             event: Slack message 이벤트 딕셔너리.
-            download: 첨부 파일을 문자열로 내려받는 함수.
+            download: 첨부 파일을 바이트로 내려받는 함수.
         """
         self.collector.collect(workspace_id, event, download)
 

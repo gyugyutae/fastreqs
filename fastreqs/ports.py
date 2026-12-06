@@ -14,6 +14,9 @@ class LlmClient(Protocol):
     def complete(self, system_prompt, user_content, schema):
         """프롬프트를 보내고 모델이 만든 JSON 문자열을 돌려준다."""
 
+    def transcribe(self, instruction, audio, audio_format):
+        """음성 바이트를 글로 옮긴 텍스트를 돌려준다."""
+
 
 class RequirementAnalyzer(Protocol):
     """후보 추출과 충돌 검사(설계의 RequirementAnalysisService)."""
@@ -23,6 +26,9 @@ class RequirementAnalyzer(Protocol):
 
     def check_conflicts(self, documents, candidate=None):
         """요구사항 충돌(Conflict) 목록을 돌려준다(충돌 검사의 유일한 위치)."""
+
+    def transcribe_meeting(self, audio, audio_format):
+        """음성 녹음을 Markdown 회의록 문자열로 옮긴다."""
 
 
 class RequirementView(Protocol):

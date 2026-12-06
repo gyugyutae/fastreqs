@@ -33,11 +33,11 @@
 |---|---|---|---|---|
 | SlackBot | View | Slack 입력을 컨트롤러에 넘기고, 제안·질문·결과를 표시하는 유일한 화면 | sendChat(channelId, content), approve(candidateId), reject(candidateId), select(conflictId, keepId), proposeChange(candidate), askQuestion(candidate), askConflictChoice(candidate), showAdded(candidate), showRemoved(requirementId), showNotFound(requirementId), showNoConflict(), showError(message), notify(text), retry(sourceId) | `slack_bot.py::SlackBot` |
 | RequirementController | Controller | 수집 → 분석 → 충돌 검사 → 제안 → 결정 → 저장 순서를 조정 | collectChat(channelId, content), startAnalysis(sourceId, correction), onApproved(candidateId, userId), onRejected(candidateId, userId), onSelected(conflictId, keepId, userId), checkAllConflicts(channelId), retryAnalysis(channelId, sourceId), resumeOpenCandidates(), recoverPendingOperations() | `controller.py::RequirementController` |
-| ChatCollector | Controller 부품 | 대화 저장, 회의록 파일 검사, 시작 조건 판별 | collect(event) | `chat_collector.py::ChatCollector` |
+| ChatCollector | Controller 부품 | 대화 저장, 회의록 파일 검사(음성 파일은 분석 서비스로 전사), 시작 조건 판별 | collect(event) | `chat_collector.py::ChatCollector` |
 | AnalysisRunner | Controller 부품 | 입력 경로별 분석 실행, 후보 생성, 전체 충돌 확인 | start(sourceId), checkAllConflicts(channelId), retry(channelId, sourceId) | `analysis_runner.py::AnalysisRunner` |
 | ApprovalProcessor | Controller 부품 | 승인·거절·충돌 선택 검증, 저장, 재시작 복구 | approve(decision), reject(decision), select(decision, keepId), recover() | `approval_processor.py::ApprovalProcessor` |
-| RequirementAnalysisService | Model | 새 대화에서 후보 추출, 요구사항 충돌 검사(유일한 위치) | extractRequirements(newChat): List~Candidate~, checkConflicts(existing, candidate): List~Conflict~ | `analysis_service.py::RequirementAnalysisService` |
-| LlmClient | Model(인터페이스) | 외부 LLM 호출 창구. 재시도 1회, Retry-After 존중 | complete(systemPrompt, content, schema) | `ports.py::LlmClient`, `llm_client.py::OpenRouterClient` |
+| RequirementAnalysisService | Model | 새 대화에서 후보 추출, 요구사항 충돌 검사(유일한 위치), 음성 회의록 전사 | extractRequirements(newChat): List~Candidate~, checkConflicts(existing, candidate): List~Conflict~, transcribeMeeting(audio, audioFormat) | `analysis_service.py::RequirementAnalysisService` |
+| LlmClient | Model(인터페이스) | 외부 LLM 호출 창구. 재시도 1회, Retry-After 존중 | complete(systemPrompt, content, schema), transcribe(instruction, audio, audioFormat) | `ports.py::LlmClient`, `llm_client.py::OpenRouterClient` |
 | RequirementDocumentRepository | Model | 채널에 연결된 문서 읽기, 존재 확인, 승인된 변경 저장(추가·수정·삭제 공통) | findRequirements(channelId), exists(channelId, requirementId), save(channelId, change) | `document_repository.py::RequirementDocumentRepository` |
 | RequirementDocument | Model | Markdown 문서 구조. 섹션 파싱, 변경 패치, 전후 비교 | parseSections(text), buildPatch(candidate), renderDiff(patch) | `documents.py` |
 | Candidate | Model | 승인을 기다리는 변경 후보(후보ID, 내용, 상태, 버전) | - | `records.py::CandidateRecord`, `models.py::Candidate` |
@@ -116,10 +116,12 @@ classDiagram
         <<Model>>
         +extractRequirements(newChat) List~Candidate~
         +checkConflicts(existing, candidate) List~Conflict~
+        +transcribeMeeting(audio, audioFormat)
     }
     class LlmClient {
         <<interface>>
         +complete(systemPrompt, content, schema)
+        +transcribe(instruction, audio, audioFormat)
     }
     class OpenRouterClient
     class RequirementDocumentRepository {
@@ -164,6 +166,7 @@ classDiagram
     RequirementController ..> RequirementAnalysisService : 부품을 통해 사용
     RequirementController ..> RequirementDocumentRepository : 부품을 통해 사용
     AnalysisRunner --> RequirementAnalysisService
+    ChatCollector --> RequirementAnalysisService : 음성 전사
     AnalysisRunner --> RequirementDocumentRepository
     ApprovalProcessor --> RequirementDocumentRepository
     RequirementAnalysisService --> LlmClient
@@ -199,7 +202,7 @@ classDiagram
 - 충돌 검사는 제안·승인보다 먼저 한다. 중간발표·UI 설계에서는 승인 후 충돌을 검사했지만, 충돌한 후보를 승인 카드로 내보내지 않도록 순서를 바꿨다.
 - 5A 충돌 있음: 선택 질문을 보인다. 기존 요구사항을 고르면 새 후보를 반영하지 않고, 새 요구사항을 고르면 새 후보를 반영하고 충돌한 기존 요구사항을 제외한다.
 - 7A 거절: 문서를 바꾸지 않고 끝낸다. 7B 무응답: 승인 대기로 남고 문서는 바뀌지 않는다.
-- 생략: 보완 질문(Who/What/Why), Spec/ADR 후속 승인, 회의록 업로드, 저장 실패·재시작 복구.
+- 생략: 보완 질문(Who/What/Why), Spec/ADR 후속 승인, 회의록 업로드(음성 파일 전사 포함, flow.md 2절), 저장 실패·재시작 복구.
 
 ```mermaid
 sequenceDiagram

@@ -8,6 +8,7 @@ from pathlib import Path
 from fastreqs import documents as doc
 from fastreqs.analysis_service import RequirementAnalysisService
 from fastreqs.config import Config
+from fastreqs.llm_client import OpenRouterClient
 from fastreqs.models import Candidate
 from fastreqs.records import CandidateRecord, CandidateStatus
 from fastreqs.slack_bot import MAX_BLOCKS, SlackBot
@@ -157,7 +158,8 @@ class ConfigTest(unittest.TestCase):
 
     def make_config(self, **overrides):
         values = {'data_dir': Path('.'), 'bot_token': 'b', 'app_token': 'a',
-                  'api_key': 'k', 'model': 'm:free', 'endings': (),
+                  'api_key': 'k', 'model': 'm:free', 'audio_model': '',
+                  'endings': (),
                   'channels': frozenset()}
         values.update(overrides)
         return Config(**values)
@@ -171,6 +173,36 @@ class ConfigTest(unittest.TestCase):
             self.make_config(app_token='').validate()
 
 
+class TranscribeTest(unittest.TestCase):
+    """OpenRouterClient.transcribe 요청 형식과 모델 미설정 처리."""
+
+    def make_client(self, audio_model):
+        config = ConfigTest().make_config(audio_model=audio_model)
+        client = OpenRouterClient(config)
+        client.payloads = []
+
+        def fake_request(payload):
+            client.payloads.append(payload)
+            return '옮긴 글'
+
+        client._request = fake_request
+        return client
+
+    def test_audio_sent_as_base64_input_audio(self):
+        client = self.make_client('audio-model')
+        self.assertEqual('옮긴 글', client.transcribe('지시', b'abc', 'mp3'))
+        payload = client.payloads[0]
+        self.assertEqual('audio-model', payload['model'])
+        part = payload['messages'][0]['content'][1]['input_audio']
+        self.assertEqual({'data': 'YWJj', 'format': 'mp3'}, part)
+
+    def test_missing_audio_model_rejected(self):
+        client = self.make_client('')
+        with self.assertRaisesRegex(RuntimeError, 'OPENROUTER_AUDIO_MODEL'):
+            client.transcribe('지시', b'abc', 'mp3')
+        self.assertEqual([], client.payloads)
+
+
 class FakeLlm:
     """정해진 JSON을 돌려주는 가짜 LLM."""
 
@@ -180,6 +212,10 @@ class FakeLlm:
 
     def complete(self, system_prompt, user_content, schema):
         self.calls.append((system_prompt, user_content, schema))
+        return self.raw_json
+
+    def transcribe(self, instruction, audio, audio_format):
+        self.calls.append((instruction, audio, audio_format))
         return self.raw_json
 
 

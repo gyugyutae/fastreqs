@@ -30,6 +30,7 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 from . import documents as doc
 from .analysis_service import RequirementAnalysisService
 from .approval_processor import is_final_decision
+from .chat_collector import MAX_AUDIO_FILE_BYTES
 from .controller import ControllerSettings, RequirementController
 from .document_repository import RequirementDocumentRepository
 from .llm_client import OpenRouterClient
@@ -40,7 +41,6 @@ SECTION_TEXT_LIMIT = 2800
 MESSAGE_TEXT_LIMIT = 3500
 MAX_BLOCKS = 48
 DOWNLOAD_TIMEOUT_SECONDS = 30
-MAX_DOWNLOAD_BYTES = 1_000_000
 HTTP_OK = 200
 SLACK_HOST_SUFFIX = '.slack.com'
 SELECT_ACTIONS = re.compile(r'^select_')
@@ -63,13 +63,13 @@ def _button(action_id, value, label):
 
 
 def download_file(client, token, file_info):
-    """Slack 첨부 파일을 UTF-8 문자열로 내려받는다.
+    """Slack 첨부 파일을 바이트로 내려받는다.
 
     토큰이 다른 호스트로 새지 않도록 slack.com HTTPS 주소만 허용하고
     리다이렉트를 따라가지 않는다.
 
     Raises:
-        ValueError: 주소, 권한, 크기, 인코딩 조건을 어긴 경우.
+        ValueError: 주소, 권한, 크기 조건을 어긴 경우.
     """
     info = client.files_info(file=file_info['id'])['file']
     url = info.get('url_private_download') or info.get('url_private')
@@ -87,12 +87,9 @@ def download_file(client, token, file_info):
                                  'files:read 권한을 확인해주세요.')
             for chunk in response.iter_bytes():
                 data.extend(chunk)
-                if len(data) > MAX_DOWNLOAD_BYTES:
-                    raise ValueError('파일은 최대 1 MB입니다.')
-    try:
-        return bytes(data).decode('utf-8-sig')
-    except UnicodeDecodeError:
-        raise ValueError('UTF-8 Markdown 파일만 지원합니다.') from None
+                if len(data) > MAX_AUDIO_FILE_BYTES:
+                    raise ValueError('파일이 너무 큽니다.')
+    return bytes(data)
 
 
 class SlackBot:
@@ -102,7 +99,7 @@ class SlackBot:
         send: chat.postMessage와 같은 형태의 전송 함수.
         controller: 사용자 입력을 넘길 RequirementController.
         workspace_id: 연결된 Slack 워크스페이스 ID.
-        download: 첨부 파일을 문자열로 내려받는 함수.
+        download: 첨부 파일을 바이트로 내려받는 함수.
     """
 
     def __init__(self, send):

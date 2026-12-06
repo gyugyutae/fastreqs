@@ -6,8 +6,10 @@ Retry-After를 존중한다.
 사용 예:
     client = OpenRouterClient(config)
     raw_json = client.complete(SYSTEM_PROMPT, content, schema)
+    text = client.transcribe(TRANSCRIBE_PROMPT, audio_bytes, 'mp3')
 """
 
+import base64
 import time
 
 import httpx
@@ -23,6 +25,8 @@ MAX_RETRY_DELAY_SECONDS = 60
 HTTP_ERROR_THRESHOLD = 400
 FORMAT_ERROR = '모델 결과 형식 검증 실패. 다시 분석해주세요.'
 CONNECTION_ERROR = '모델 연결 실패. 입력은 유지됩니다.'
+NO_AUDIO_MODEL = ('음성 전사 모델이 없습니다. '
+                  'OPENROUTER_AUDIO_MODEL을 설정해주세요.')
 
 
 def _retry_delay(response):
@@ -85,6 +89,37 @@ class OpenRouterClient:
             RuntimeError: 연결 실패, HTTP 오류, 응답 형식 오류인 경우.
         """
         payload = self._build_payload(system_prompt, user_content, schema)
+        return self._request(payload)
+
+    def transcribe(self, instruction, audio, audio_format):
+        """오디오 입력 모델로 음성을 글로 옮긴다.
+
+        Args:
+            instruction: 전사 지시문.
+            audio: 음성 파일 바이트.
+            audio_format: 파일 형식(mp3, m4a, wav).
+
+        Returns:
+            모델이 만든 텍스트.
+
+        Raises:
+            RuntimeError: 전사 모델 미설정, 연결 실패, HTTP·형식 오류인 경우.
+        """
+        if not self.config.audio_model:
+            raise RuntimeError(NO_AUDIO_MODEL)
+        encoded = base64.b64encode(audio).decode('ascii')
+        payload = {
+            'model': self.config.audio_model,
+            'messages': [{'role': 'user', 'content': [
+                {'type': 'text', 'text': instruction},
+                {'type': 'input_audio',
+                 'input_audio': {'data': encoded, 'format': audio_format}},
+            ]}],
+        }
+        return self._request(payload)
+
+    def _request(self, payload):
+        """요청을 보내고 일시 오류는 한 번 다시 시도해 내용을 돌려준다."""
         for attempt in range(MAX_ATTEMPTS):
             is_last = attempt == MAX_ATTEMPTS - 1
             try:

@@ -7,12 +7,12 @@
 |---|---|---|
 | SlackBot «View» | slack_bot.py | Bolt Socket Mode, 이벤트·버튼 수신, 파일 다운로드, 메시지 블록 구성. 유일한 화면. 업무 판단은 컨트롤러에 위임 |
 | RequirementController «Controller» | controller.py | 설계 오퍼레이션(collectChat, startAnalysis, onApproved, onRejected, onSelected, checkAllConflicts)을 받아 아래 세 부품에 위임 |
-| ChatCollector | chat_collector.py | 사용자 메시지 필터, 회의록 파일 검사, 스레드 답글 분류, 시작 조건(분석 요청·종료 키워드·충돌 확인) 판별 |
+| ChatCollector | chat_collector.py | 사용자 메시지 필터, 회의록 파일 검사(음성 파일은 분석 서비스로 전사 후 같은 경로), 스레드 답글 분류, 시작 조건(분석 요청·종료 키워드·충돌 확인) 판별 |
 | AnalysisRunner | analysis_runner.py | 입력 경로별 단일 분석·후속 요청, 문서 스냅샷, 대상 없음 처리, 충돌 검사 요청, 후보 생성·교체, 전체 충돌 확인 |
 | ApprovalProcessor | approval_processor.py | 승인·거절·충돌 선택 검증, 작업 저널, 저장, 기술 후보 후속 생성, 재시작 복구 |
 | (공유) | controller_context.py | 세 부품이 함께 쓰는 저장소·분석·리포지토리·화면 참조와 채널별 잠금 |
-| RequirementAnalysisService «Model» | analysis_service.py | 프롬프트 구성, 후보 추출, 결과 검증, Why 근거 검사, 요구사항 충돌 검사(유일한 위치). 파일 쓰기·승인 권한 없음 |
-| LlmClient «Model» | ports.py(인터페이스), llm_client.py | OpenRouter HTTP 호출, 재시도 1회, Retry-After |
+| RequirementAnalysisService «Model» | analysis_service.py | 프롬프트 구성, 후보 추출, 결과 검증, Why 근거 검사, 요구사항 충돌 검사(유일한 위치), 음성 회의록 전사(transcribe_meeting). 파일 쓰기·승인 권한 없음 |
+| LlmClient «Model» | ports.py(인터페이스), llm_client.py | OpenRouter HTTP 호출(JSON 완성, 오디오 입력 전사), 재시도 1회, Retry-After |
 | RequirementDocumentRepository «Model» | document_repository.py | 채널 폴더 문서 조회·존재 확인·저장(추가·수정·삭제 공통 save), 저장 실패 롤백 |
 | RequirementDocument «Model» | documents.py | Markdown 파싱·참조 검사·부분 패치·충돌 해소 패치·미리보기·해시 |
 | Candidate / Requirement / Conflict | records.py, models.py | 후보 레코드·상태(CandidateStatus), 결정 요청(Decision), LLM 출력 스키마(Candidate, Story, Conflict) |

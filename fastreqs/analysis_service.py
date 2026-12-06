@@ -3,6 +3,7 @@
 설계 오퍼레이션과의 대응:
     extractRequirements(newChat)          -> extract_requirements()
     checkConflict(existing, candidate)    -> check_conflicts()
+    transcribeMeeting(audio, format)      -> transcribe_meeting()
 
 충돌 검사는 이 클래스의 check_conflicts() 한 곳에서만 한다. 후보가 있으면
 후보와 기존 요구사항을(UC-01), 후보가 없으면 기존 요구사항끼리(UC-03)
@@ -70,6 +71,9 @@ candidate가 null이면 stories끼리 비교하고, \
 requirement_ids에 충돌하는 두 Story ID를 넣는다.
 reason에는 동시에 만족할 수 없는 이유를 한 문장으로 쓴다. \
 충돌이 없으면 conflicts는 빈 목록이다.'''
+TRANSCRIBE_PROMPT = (
+    '회의 녹음을 한국어로 빠짐없이 글로 옮긴다. 화자가 구분되면 "화자 1:"처럼 '
+    '표시한다. 요약하거나 내용을 지어내지 않는다. 옮긴 글만 출력한다.')
 CANDIDATE_CONFLICT_IDS = 1
 SCAN_CONFLICT_IDS = 2
 
@@ -146,6 +150,25 @@ class RequirementAnalysisService:
         for candidate in analysis.candidates:
             self._drop_ungrounded_why(candidate, source_text, context)
         return analysis
+
+    def transcribe_meeting(self, audio, audio_format):
+        """음성 녹음을 글로 옮겨 Markdown 회의록으로 돌려준다.
+
+        Args:
+            audio: 음성 파일 바이트.
+            audio_format: 파일 형식(mp3, m4a, wav).
+
+        Returns:
+            제목이 붙은 Markdown 회의록 문자열.
+
+        Raises:
+            RuntimeError: 모델 호출에 실패하거나 결과가 빈 경우.
+        """
+        text = self.llm_client.transcribe(TRANSCRIBE_PROMPT, audio,
+                                          audio_format)
+        if not (text or '').strip():
+            raise RuntimeError('음성에서 옮길 내용을 찾지 못했습니다.')
+        return '# 회의록(음성 전사)\n\n' + text.strip() + '\n'
 
     def check_conflicts(self, documents, candidate=None):
         """요구사항 사이의 충돌을 찾는다(충돌 검사의 유일한 위치).

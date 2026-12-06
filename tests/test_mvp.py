@@ -59,6 +59,18 @@ class ScriptedAnalyzer(RequirementAnalysisService):
         return self.conflicts.pop(0) if self.conflicts else []
 
 
+class FakeTranscriber:
+    """정해 둔 전사 결과를 순서대로 돌려주는 가짜 LLM."""
+
+    def __init__(self, transcripts):
+        self.transcripts = list(transcripts)
+        self.formats = []
+
+    def transcribe(self, instruction, audio, audio_format):
+        self.formats.append(audio_format)
+        return self.transcripts.pop(0)
+
+
 class FlowTestBase(unittest.TestCase):
     """임시 문서 폴더와 상태 저장소를 준비하는 공통 기반."""
 
@@ -210,9 +222,10 @@ class RequirementFlowTest(FlowTestBase):
         upload = {'channel': 'C1', 'user': 'U1', 'ts': '2',
                   'subtype': 'file_share',
                   'files': [{'id': 'F1', 'name': 'meeting.md', 'size': 20}]}
-        controller.collect_chat('T1', upload, lambda _: '월간 보고서 요청')
+        meeting = '월간 보고서 요청'.encode()
+        controller.collect_chat('T1', upload, lambda _: meeting)
         controller.collect_chat('T1', {**upload, 'ts': '3'},
-                                lambda _: '월간 보고서 요청')
+                                lambda _: meeting)
         self.assertEqual(2, len(self.store.find_all('source')))
         controller.collect_chat('T1', {'channel': 'C1', 'user': 'U1',
                                        'ts': '4', 'thread_ts': '2',
@@ -225,6 +238,39 @@ class RequirementFlowTest(FlowTestBase):
         self.assertEqual(CandidateStatus.REPLACED, self.status_of(question))
         self.assertEqual(0, self.channel_source()['cursor'])
         self.assertNotIn('일반 채널 대화', str(controller.analyzer.calls))
+
+    def test_audio_upload_becomes_meeting_thread(self):
+        controller = self.make_controller([[make_candidate()]])
+        transcripts = ['월간 보고서가 필요합니다', '다르게 옮긴 글']
+        controller.analyzer.llm_client = FakeTranscriber(transcripts)
+        upload = {'channel': 'C1', 'user': 'U1', 'ts': '2',
+                  'subtype': 'file_share',
+                  'files': [{'id': 'F1', 'name': 'MEETING.M4A', 'size': 9}]}
+        controller.collect_chat('T1', upload, lambda _: b'audio')
+        controller.collect_chat('T1', {**upload, 'ts': '3'},
+                                lambda _: b'audio')
+        file_sources = [source for source in self.store.find_all('source')
+                        if source['content']]
+        self.assertEqual(1, len(file_sources))
+        self.assertIn('월간 보고서가 필요합니다', file_sources[0]['content'])
+        self.assertEqual('m4a', controller.analyzer.llm_client.formats[0])
+        self.assertIn('월간 보고서가 필요합니다', str(self.sent))
+        self.assertIn('같은 회의록이 이미 있습니다', str(self.sent))
+        controller.collect_chat('T1', {'channel': 'C1', 'user': 'U1',
+                                       'ts': '4', 'thread_ts': '2',
+                                       'text': '<@BOT> 분석해줘'})
+        self.assertIn('월간 보고서가 필요합니다',
+                      str(controller.analyzer.calls))
+
+    def test_audio_transcription_failure_creates_no_source(self):
+        controller = self.make_controller()
+        controller.analyzer.llm_client = FakeTranscriber([''])
+        upload = {'channel': 'C1', 'user': 'U1', 'ts': '2',
+                  'subtype': 'file_share',
+                  'files': [{'id': 'F1', 'name': 'a.mp3', 'size': 9}]}
+        controller.collect_chat('T1', upload, lambda _: b'audio')
+        self.assertEqual(1, len(self.store.find_all('source')))
+        self.assertIn('파일 확인 실패', str(self.sent))
 
     def test_busy_decision_and_followup(self):
         controller = self.make_controller()

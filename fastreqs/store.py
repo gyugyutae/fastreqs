@@ -156,8 +156,11 @@ class StateStore:
             self.get_or_create_source(binding_id)
         return binding
 
-    def get_or_create_source(self, binding_id, thread=None, content=None):
+    def get_or_create_source(self, binding_id, thread=None, content=None,
+                             digest=None):
         """입력 경로(채널 또는 회의록 파일)를 찾거나 만든다.
+
+        digest를 주면 내용 대신 그 값으로 경로를 구분한다(음성 파일 해시).
 
         Returns:
             (source 레코드, 새로 만들었는지 여부).
@@ -165,7 +168,8 @@ class StateStore:
         if content is None:
             source_id = binding_id + CHANNEL_SOURCE_SUFFIX
         else:
-            source_id = binding_id + FILE_SOURCE_INFIX + compute_digest(content)
+            source_id = (binding_id + FILE_SOURCE_INFIX
+                         + (digest or compute_digest(content)))
         existing = self.find_all('source', id=source_id)
         if existing:
             return existing[0], False
