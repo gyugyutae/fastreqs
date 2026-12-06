@@ -16,8 +16,8 @@
     showNoConflict()                 -> show_no_conflict()
     showError(message)               -> show_error()
 
-Slack 메시지 형식(blocks)은 이 모듈에만 둔다. 업무 판단은 컨트롤러에
-위임한다.
+Slack 메시지 형식(blocks)은 이 모듈과 블록 조립 함수 모듈(slack_blocks)에만
+둔다. 업무 판단은 컨트롤러에 위임한다.
 """
 
 import re
@@ -28,6 +28,7 @@ from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
 from . import documents as doc
+from . import slack_blocks as kit
 from .analysis_service import RequirementAnalysisService
 from .approval_processor import is_final_decision
 from .chat_collector import MAX_AUDIO_FILE_BYTES
@@ -37,7 +38,6 @@ from .llm_client import OpenRouterClient
 from .records import KEEP_NEW, KIND_CONFLICT, CandidateStatus, Decision
 from .store import StateStore, binding_key
 
-SECTION_TEXT_LIMIT = 2800
 MESSAGE_TEXT_LIMIT = 3500
 MAX_BLOCKS = 48
 DOWNLOAD_TIMEOUT_SECONDS = 30
@@ -49,17 +49,11 @@ DEFAULT_QUESTION = 'Who/What/Why와 인수조건을 보완해주세요.'
 DEFAULT_EVIDENCE = '승인된 Story의 변경 영향'
 RESUME_NOTICE = ('FastReqs 수집을 재개했습니다. 중단 중 대화는 자동 수집하지 '
                  '않습니다. Markdown 회의록으로 보충할 수 있습니다.')
-
-
-def _plain_section(text):
-    """plain_text section 블록 하나를 만든다."""
-    return {'type': 'section', 'text': {'type': 'plain_text', 'text': text}}
-
-
-def _button(action_id, value, label):
-    """버튼 요소 하나를 만든다."""
-    return {'type': 'button', 'action_id': action_id, 'value': value,
-            'text': {'type': 'plain_text', 'text': label}}
+KIND_LABELS = {doc.KIND_STORY: 'Story/PRD', doc.KIND_SPEC: 'Spec',
+               doc.KIND_ADR: 'ADR'}
+ACTION_LABELS = {'add': '추가', 'update': '수정', 'delete': '삭제'}
+CONFLICT_TITLE = '요구사항 충돌 · 하나만 남깁니다'
+CONFLICT_GUIDE = '고르면 바로 문서에 반영하고 나머지는 제외합니다.'
 
 
 def download_file(client, token, file_info):
@@ -115,16 +109,22 @@ class SlackBot:
             options['thread_ts'] = thread
         return self.send(channel_id, text, **options)['ts']
 
-    def _post_with_buttons(self, channel_id, text, buttons, thread=None,
-                           **options):
-        """본문 블록과 버튼 줄이 있는 메시지를 보낸다.
+    def _post_card(self, channel_id, text, blocks, thread=None, **options):
+        """블록으로 꾸민 카드 메시지를 보낸다.
+
+        Args:
+            channel_id: Slack 채널 ID.
+            text: 알림·검색에 쓰이는 대체 글.
+            blocks: 버튼 줄까지 포함한 블록 목록.
+            thread: 답글로 달 스레드 ts.
+            **options: chat.postMessage 추가 인자.
+
+        Returns:
+            게시한 메시지 ts.
 
         Raises:
-            ValueError: 본문이 Slack 블록 한도를 넘는 경우.
+            ValueError: 블록 수가 Slack 한도를 넘는 경우.
         """
-        blocks = [_plain_section(text[start:start + SECTION_TEXT_LIMIT])
-                  for start in range(0, len(text), SECTION_TEXT_LIMIT)]
-        blocks.append({'type': 'actions', 'elements': buttons})
         if len(blocks) > MAX_BLOCKS:
             raise ValueError('미리보기가 너무 깁니다. 후보 내용을 줄여주세요.')
         return self._post(channel_id, text[:MESSAGE_TEXT_LIMIT], thread,
@@ -150,29 +150,36 @@ class SlackBot:
     def ask_conflict_choice(self, channel_id, candidate, thread=None):
         """askConflictChoice: 충돌한 요구사항 중 살릴 하나를 고르게 한다.
 
+        어느 쪽으로도 유도하지 않도록 선택 버튼에는 색을 넣지 않는다.
+
         Returns:
             게시한 메시지 ts.
         """
-        conflict = candidate.conflict
         stories = doc.parse_sections(candidate.docs[doc.USER_STORIES])
-        lines = ['요구사항 충돌: 둘 중 하나만 남깁니다. 고르면 바로 문서에 '
-                 '반영하고 나머지는 제외합니다.', '이유: ' + conflict['reason']]
-        lines += [stories.get(story_id, story_id).strip()
-                  for story_id in candidate.conflict_ids]
+        reason = '이유: ' + candidate.conflict['reason']
+        sides = [stories.get(story_id, story_id).strip()
+                 for story_id in candidate.conflict_ids]
         value = f'{candidate.id}:{candidate.version}:'
-        buttons = [_button(f'select_{index}', value + story_id,
-                           story_id + ' 유지')
+        buttons = [kit.button(f'select_{index}', value + story_id,
+                              story_id + ' 유지')
                    for index, story_id in enumerate(candidate.conflict_ids)]
         if candidate.kind != KIND_CONFLICT:
-            lines.append('새 요구사항:\n' + doc.render_story(
+            sides.append('새 요구사항\n' + doc.render_story(
                 candidate.target, candidate.payload['story']).strip())
-            buttons.append(_button('select_new', value + KEEP_NEW,
-                                   '새 요구사항 채택'))
-        return self._post_with_buttons(channel_id, '\n\n'.join(lines),
-                                       buttons, thread)
+            buttons.append(kit.button('select_new', value + KEEP_NEW,
+                                      '새 요구사항 채택'))
+        blocks = [kit.header(CONFLICT_TITLE),
+                  kit.context(CONFLICT_GUIDE), *kit.text_sections(reason)]
+        for side in sides:
+            blocks += kit.text_sections(side, code=True)
+        blocks.append(kit.actions(buttons))
+        text = '\n\n'.join([CONFLICT_TITLE, CONFLICT_GUIDE, reason, *sides])
+        return self._post_card(channel_id, text, blocks, thread)
 
     def propose_change(self, channel_id, candidate, thread=None):
         """proposeChange: 변경 전후 미리보기와 승인·거절 버튼을 보인다.
+
+        승인은 녹색(primary), 거절은 빨간색(danger) 버튼으로 보인다.
 
         Returns:
             게시한 메시지 ts.
@@ -181,28 +188,37 @@ class SlackBot:
             ValueError: 미리보기가 Slack 블록 한도를 넘는 경우.
         """
         value = f'{candidate.id}:{candidate.version}'
-        buttons = [_button('approve', value, '승인'),
-                   _button('reject', value, '거절')]
+        buttons = [kit.button('approve', value, '승인', kit.APPROVE_STYLE),
+                   kit.button('reject', value, '거절', kit.REJECT_STYLE)]
         options = {}
         if thread and candidate.status == CandidateStatus.PENDING:
             options['reply_broadcast'] = True
-        return self._post_with_buttons(channel_id,
-                                       self._render_proposal(candidate),
-                                       buttons, thread, **options)
+        title, scope, evidence, diff = self._describe_proposal(candidate)
+        blocks = [kit.header(title), kit.context(scope),
+                  *kit.text_sections('근거: ' + evidence),
+                  *kit.text_sections(diff, code=True), kit.actions(buttons)]
+        text = f'{title}\n{scope}\n근거: {evidence}\n{diff}'
+        return self._post_card(channel_id, text, blocks, thread, **options)
 
     @staticmethod
-    def _render_proposal(candidate):
-        """제안 본문(종류·대상·근거·전후 비교)을 만든다."""
+    def _describe_proposal(candidate):
+        """제안 카드의 제목·승인 범위·근거·전후 비교를 만든다.
+
+        Returns:
+            (제목, 승인 범위, 근거, unified diff) 튜플.
+        """
         payload = candidate.payload
-        action = payload.get('action', '변경')
+        action = payload.get('action', '')
+        kind = KIND_LABELS.get(candidate.kind, candidate.kind)
+        title = (f'{kind} {ACTION_LABELS.get(action, "변경")}'
+                 f' · {candidate.target}')
         if candidate.kind == doc.KIND_STORY:
             scope = 'Story/PRD 공동 승인'
         else:
             scope = '기술 문서 별도 승인'
         evidence = payload.get('evidence', DEFAULT_EVIDENCE)
         diff = doc.render_diff(candidate.docs, candidate.plan)
-        return (f'{candidate.kind} {action} · {candidate.target}\n'
-                f'{scope}\n근거: {evidence}\n{diff}')
+        return title, scope, evidence, diff
 
     def show_added(self, channel_id, candidate, thread=None):
         """showAdded: 추가·수정 반영 완료를 알린다."""
@@ -229,9 +245,8 @@ class SlackBot:
         text = f'분석 실패: {detail}\n입력과 미결 제안은 보존했습니다.'
         block_text = text + ' 다시 분석할 수 있습니다.'
         blocks = [
-            _plain_section(block_text[:SECTION_TEXT_LIMIT]),
-            {'type': 'actions',
-             'elements': [_button('retry', source_id, '다시 분석')]},
+            kit.plain_section(block_text[:kit.SECTION_TEXT_LIMIT]),
+            kit.actions([kit.button('retry', source_id, '다시 분석')]),
         ]
         self._post(channel_id, text, thread, blocks=blocks)
 
@@ -301,9 +316,11 @@ class SlackBot:
             client.chat_postEphemeral(channel=channel_id, user=user_id,
                                       text=result)
             if is_final_decision(result):
+                decided = kit.decided_blocks(body['message'], result,
+                                             user_id)
                 client.chat_update(channel=channel_id,
                                    ts=body['message']['ts'], text=result,
-                                   blocks=[_plain_section(result)])
+                                   blocks=decided)
         except Exception:  # noqa: BLE001 - 사용자에게 실패를 알린다.
             client.chat_postEphemeral(channel=channel_id, user=user_id,
                                       text=FAILURE_NOTICE)

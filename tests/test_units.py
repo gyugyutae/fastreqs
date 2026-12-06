@@ -4,15 +4,18 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock
 
 from fastreqs import documents as doc
 from fastreqs.analysis_service import RequirementAnalysisService
+from fastreqs.approval_processor import REJECTED_MESSAGE
 from fastreqs.config import Config
 from fastreqs.llm_client import OpenRouterClient
 from fastreqs.models import Candidate
 from fastreqs.records import CandidateRecord, CandidateStatus
 from fastreqs.slack_bot import MAX_BLOCKS, SlackBot
 from fastreqs.store import StateStore
+from scripts.make_demo_audio import SCRIPT_FILE, parse_dialogue
 
 FIXTURE = Path(__file__).resolve().parents[1] / 'demo-fixtures/team-search'
 STORY = {'title': '월간 보고서', 'who': '팀 관리자', 'what': '보고서를 받는다',
@@ -272,6 +275,44 @@ class SlackBotTest(unittest.TestCase):
         self.assertTrue(options['reply_broadcast'])
         self.assertIn('Story/PRD 공동 승인', text)
 
+    def test_approve_green_reject_red_with_title(self):
+        self.bot.propose_change('C1', self.record)
+        blocks = self.sent[0][2]['blocks']
+        styles = [(button['action_id'], button.get('style'))
+                  for button in blocks[-1]['elements']]
+        self.assertEqual([('approve', 'primary'), ('reject', 'danger')],
+                         styles)
+        self.assertEqual('header', blocks[0]['type'])
+        self.assertIn('추가 · US-004', blocks[0]['text']['text'])
+        diff = [block['text']['text'] for block in blocks
+                if block['type'] == 'section'][-1]
+        self.assertTrue(diff.startswith('```'))
+
+    def test_mrkdwn_special_characters_escaped(self):
+        self.record.payload['evidence'] = '<@U1> & <!channel>'
+        self.bot.propose_change('C1', self.record)
+        texts = str(self.sent[0][2]['blocks'])
+        self.assertIn('&lt;@U1&gt; &amp; &lt;!channel&gt;', texts)
+        self.assertNotIn('<!channel>', texts)
+
+    def test_decided_card_keeps_preview_and_shows_actor(self):
+        self.bot.propose_change('C1', self.record)
+        message = {'ts': '1', 'blocks': self.sent[0][2]['blocks']}
+        client = MagicMock()
+        self.bot.workspace_id = 'T1'
+        body = {'channel': {'id': 'C1'}, 'user': {'id': 'U7'},
+                'message': message,
+                'actions': [{'value': 'c1:2'}]}
+        self.bot._decide(body, client, lambda _: REJECTED_MESSAGE)
+        update = client.chat_update.call_args.kwargs
+        types = [block['type'] for block in update['blocks']]
+        self.assertNotIn('actions', types)
+        self.assertEqual('header', types[0])
+        footer = update['blocks'][-1]['elements'][0]['text']
+        self.assertIn('<@U7>', footer)
+        self.assertIn('❌', footer)
+        self.assertIn('<!date^', footer)
+
     def test_too_long_preview_rejected(self):
         self.record.payload['evidence'] = 'x' * 2800 * MAX_BLOCKS
         with self.assertRaises(ValueError):
@@ -295,6 +336,9 @@ class SlackBotTest(unittest.TestCase):
         labels = [button['text']['text']
                   for button in options['blocks'][-1]['elements']]
         self.assertEqual(['US-003 유지', '새 요구사항 채택'], labels)
+        styles = {button.get('style')
+                  for button in options['blocks'][-1]['elements']}
+        self.assertEqual({None}, styles)
         self.assertIn('## US-003 CSV 내보내기', text)
         self.assertIn('## US-004 월간 보고서', text)
 
@@ -313,6 +357,20 @@ class CandidateRecordTest(unittest.TestCase):
         self.assertEqual(record, restored)
         self.assertTrue(restored.is_active)
         self.assertEqual(['US-002'], restored.conflict_ids)
+
+
+class DemoAudioScriptTest(unittest.TestCase):
+    """데모 녹음 대본 파싱(음성 생성 자체는 macOS say가 필요해 제외)."""
+
+    def test_dialogue_lines_only(self):
+        text = '# 제목\n설명\nA: 첫 줄입니다.\nB: 둘째 줄\nC: 무시\n'
+        self.assertEqual([('A', '첫 줄입니다.'), ('B', '둘째 줄')],
+                         parse_dialogue(text))
+
+    def test_demo_script_has_both_speakers(self):
+        speakers = {speaker for speaker, _ in parse_dialogue(
+            SCRIPT_FILE.read_text(encoding='utf-8'))}
+        self.assertEqual({'A', 'B'}, speakers)
 
 
 if __name__ == '__main__':
