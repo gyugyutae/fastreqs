@@ -17,6 +17,15 @@ DEFAULT_DATA_DIR = 'data'
 DEFAULT_MODEL = 'nvidia/nemotron-3-super-120b-a12b:free'
 DEFAULT_END_KEYWORDS = '수고하셨습니다,회의 종료,오늘 회의는 여기까지'
 FREE_MODEL_SUFFIX = ':free'
+PROVIDER_OPENROUTER = 'openrouter'
+PROVIDER_GEMINI = 'gemini'
+DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash'
+# 제공자별 (키 변수, 모델 변수, 오디오 모델 변수) 이름.
+PROVIDER_ENV = {
+    PROVIDER_OPENROUTER: ('OPENROUTER_API_KEY', 'OPENROUTER_MODEL',
+                          'OPENROUTER_AUDIO_MODEL'),
+    PROVIDER_GEMINI: ('GEMINI_API_KEY', 'GEMINI_MODEL', 'GEMINI_AUDIO_MODEL'),
+}
 
 
 def _split_csv(raw_value):
@@ -32,7 +41,8 @@ class Config:
         data_dir: SQLite 상태와 잠금 파일을 두는 폴더.
         bot_token: Slack Bot 토큰(xoxb).
         app_token: Slack App 토큰(xapp).
-        api_key: OpenRouter API 키.
+        provider: LLM 제공자(openrouter 또는 gemini).
+        api_key: 제공자 API 키.
         model: 사용할 무료 모델 이름.
         audio_model: 음성 전사용 오디오 입력 모델. 비면 음성 파일 거절.
         endings: 회의 종료로 보는 키워드.
@@ -42,6 +52,7 @@ class Config:
     data_dir: Path
     bot_token: str
     app_token: str
+    provider: str
     api_key: str
     model: str
     audio_model: str
@@ -56,13 +67,23 @@ class Config:
         if not data_dir.is_absolute():
             data_dir = ROOT / data_dir
         endings = os.getenv('END_KEYWORDS', DEFAULT_END_KEYWORDS)
+        provider = os.getenv('LLM_PROVIDER', PROVIDER_OPENROUTER).lower()
+        key_name, model_name, audio_name = PROVIDER_ENV.get(
+            provider, PROVIDER_ENV[PROVIDER_OPENROUTER])
+        if provider == PROVIDER_GEMINI:
+            model = os.getenv(model_name, DEFAULT_GEMINI_MODEL)
+            audio_default = model
+        else:
+            model = os.getenv(model_name, DEFAULT_MODEL)
+            audio_default = ''
         return cls(
             data_dir=data_dir,
             bot_token=os.getenv('SLACK_BOT_TOKEN', ''),
             app_token=os.getenv('SLACK_APP_TOKEN', ''),
-            api_key=os.getenv('OPENROUTER_API_KEY', ''),
-            model=os.getenv('OPENROUTER_MODEL', DEFAULT_MODEL),
-            audio_model=os.getenv('OPENROUTER_AUDIO_MODEL', ''),
+            provider=provider,
+            api_key=os.getenv(key_name, ''),
+            model=model,
+            audio_model=os.getenv(audio_name) or audio_default,
             endings=tuple(_split_csv(endings)),
             channels=frozenset(_split_csv(os.getenv('SLACK_CHANNEL_IDS', ''))),
         )
@@ -71,15 +92,20 @@ class Config:
         """필수 설정이 모두 있는지 검사한다.
 
         Raises:
-            ValueError: 무료 모델이 아니거나 필수 값이 비어 있는 경우.
+            ValueError: 제공자가 잘못됐거나, OpenRouter인데 무료 모델이
+                아니거나, 필수 값이 비어 있는 경우.
         """
-        if not self.model.endswith(FREE_MODEL_SUFFIX):
+        if self.provider not in PROVIDER_ENV:
+            raise ValueError('LLM_PROVIDER는 openrouter 또는 gemini입니다.')
+        if (self.provider == PROVIDER_OPENROUTER
+                and not self.model.endswith(FREE_MODEL_SUFFIX)):
             raise ValueError('이번 MVP는 :free 모델만 사용합니다.')
+        key_name, model_name, _ = PROVIDER_ENV[self.provider]
         required = [
             ('SLACK_BOT_TOKEN', self.bot_token),
             ('SLACK_APP_TOKEN', self.app_token),
-            ('OPENROUTER_API_KEY', self.api_key),
-            ('OPENROUTER_MODEL', self.model),
+            (key_name, self.api_key),
+            (model_name, self.model),
         ]
         missing = [name for name, value in required if not value]
         if missing:

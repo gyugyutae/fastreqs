@@ -1,4 +1,7 @@
-"""OpenRouter HTTP 호출만 맡는 LLM 클라이언트(설계의 LlmClient).
+"""외부 LLM HTTP 호출만 맡는 클라이언트(설계의 LlmClient 구현).
+
+OpenRouterClient가 기본이고, GeminiClient는 Google Gemini API 무료 등급의
+OpenAI 호환 주소로 같은 요청을 보낸다(LLM_PROVIDER=gemini).
 
 프롬프트 내용이나 결과 검증은 모른다. 일시 오류는 한 번만 다시 시도하고
 Retry-After를 존중한다.
@@ -15,6 +18,8 @@ import time
 import httpx
 
 API_URL = 'https://openrouter.ai/api/v1/chat/completions'
+GEMINI_API_URL = ('https://generativelanguage.googleapis.com/v1beta/openai/'
+                  'chat/completions')
 REQUEST_TIMEOUT_SECONDS = 90
 MAX_OUTPUT_TOKENS = 3000
 MAX_ATTEMPTS = 2
@@ -44,7 +49,12 @@ class OpenRouterClient:
 
     Attributes:
         config: model과 api_key를 가진 설정 객체.
+        api_url: 요청을 보낼 채팅 API 주소.
+        provider_name: 오류 안내에 쓰는 제공자 이름.
     """
+
+    api_url = API_URL
+    provider_name = 'OpenRouter'
 
     def __init__(self, config):
         """설정을 보관한다."""
@@ -59,20 +69,25 @@ class OpenRouterClient:
                 {'role': 'user', 'content': user_content},
             ],
             'max_tokens': MAX_OUTPUT_TOKENS,
-            'reasoning': {'effort': 'low'},
             'response_format': {
                 'type': 'json_schema',
                 'json_schema': {'name': 'requirements', 'strict': True,
                                 'schema': schema},
             },
-            'provider': {'require_parameters': True},
+            **self._provider_options(),
         }
+
+    @staticmethod
+    def _provider_options():
+        """OpenRouter에만 있는 요청 옵션(추론 노력, 파라미터 강제)."""
+        return {'reasoning': {'effort': 'low'},
+                'provider': {'require_parameters': True}}
 
     def _post(self, payload):
         """요청을 한 번 보내고 응답을 돌려준다."""
         headers = {'Authorization': 'Bearer ' + self.config.api_key}
         with httpx.Client(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-            return client.post(API_URL, headers=headers, json=payload)
+            return client.post(self.api_url, headers=headers, json=payload)
 
     def complete(self, system_prompt, user_content, schema):
         """모델을 호출해 응답 메시지의 JSON 문자열을 돌려준다.
@@ -137,10 +152,26 @@ class OpenRouterClient:
                 continue
             if response.status_code >= HTTP_ERROR_THRESHOLD:
                 raise RuntimeError(
-                    f'OpenRouter HTTP {response.status_code}: '
+                    f'{self.provider_name} HTTP {response.status_code}: '
                     '키/무료 모델/호출 제한을 확인해주세요.')
             try:
                 return response.json()['choices'][0]['message']['content']
             except (ValueError, KeyError, IndexError, TypeError):
                 raise RuntimeError(FORMAT_ERROR) from None
         raise RuntimeError(CONNECTION_ERROR)
+
+
+class GeminiClient(OpenRouterClient):
+    """Google Gemini API(OpenAI 호환 주소)로 같은 요청을 보낸다.
+
+    Gemini는 OpenRouter 전용 옵션(reasoning, provider)을 거절하므로
+    추론 노력만 reasoning_effort로 보낸다. 나머지 동작은 같다.
+    """
+
+    api_url = GEMINI_API_URL
+    provider_name = 'Gemini'
+
+    @staticmethod
+    def _provider_options():
+        """Gemini가 받는 요청 옵션."""
+        return {'reasoning_effort': 'low'}

@@ -13,7 +13,7 @@
 | ApprovalProcessor | approval_processor.py | 승인·거절·충돌 선택 검증, 작업 저널, 저장, 기술 후보 후속 생성, 재시작 복구 |
 | (공유) | controller_context.py | 세 부품이 함께 쓰는 저장소·분석·리포지토리·화면 참조와 채널별 잠금 |
 | RequirementAnalysisService «Model» | analysis_service.py | 프롬프트 구성, 후보 추출, 결과 검증, Why 근거 검사, 요구사항 충돌 검사(유일한 위치), 음성 회의록 전사(transcribe_meeting). 파일 쓰기·승인 권한 없음 |
-| LlmClient «Model» | ports.py(인터페이스), llm_client.py | OpenRouter HTTP 호출(JSON 완성, 오디오 입력 전사), 재시도 1회, Retry-After |
+| LlmClient «Model» | ports.py(인터페이스), llm_client.py | OpenRouter HTTP 호출(JSON 완성, 오디오 입력 전사), 재시도 1회, Retry-After. GeminiClient는 같은 요청을 Gemini API(OpenAI 호환 주소)로 보낸다(`LLM_PROVIDER=gemini`) |
 | RequirementDocumentRepository «Model» | document_repository.py | 채널 폴더 문서 조회·존재 확인·저장(추가·수정·삭제 공통 save), 저장 실패 롤백 |
 | RequirementDocument «Model» | documents.py | Markdown 파싱·참조 검사·부분 패치·충돌 해소 패치·미리보기·해시 |
 | Candidate / Requirement / Conflict | records.py, models.py | 후보 레코드·상태(CandidateStatus), 결정 요청(Decision), LLM 출력 스키마(Candidate, Story, Conflict) |

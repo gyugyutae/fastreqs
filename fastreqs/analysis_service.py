@@ -66,6 +66,8 @@ CONFLICT_PROMPT = '''\
 주제가 비슷하거나 서로 보완하는 관계는 충돌이 아니다.
 candidate가 있으면 candidate와 stories의 각 Story를 비교하고, \
 requirement_ids에 충돌하는 기존 Story ID 하나만 넣는다.
+candidate.evidence는 후보를 낳은 원문 발언이다. \
+Story 요약에 빠진 제약(예: 무엇을 만들지 않는다)도 evidence로 판단한다.
 candidate의 target_id인 Story는 비교하지 않는다.
 candidate가 null이면 stories끼리 비교하고, \
 requirement_ids에 충돌하는 두 Story ID를 넣는다.
@@ -189,7 +191,7 @@ class RequirementAnalysisService:
                         if story_id != candidate.target_id}
             expected_count = CANDIDATE_CONFLICT_IDS
             subject = candidate.model_dump(include={'action', 'target_id',
-                                                    'story'})
+                                                    'story', 'evidence'})
         else:
             compared = stories
             expected_count = SCAN_CONFLICT_IDS

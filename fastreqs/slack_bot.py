@@ -32,9 +32,10 @@ from . import slack_blocks as kit
 from .analysis_service import RequirementAnalysisService
 from .approval_processor import is_final_decision
 from .chat_collector import MAX_AUDIO_FILE_BYTES
+from .config import PROVIDER_GEMINI
 from .controller import ControllerSettings, RequirementController
 from .document_repository import RequirementDocumentRepository
-from .llm_client import OpenRouterClient
+from .llm_client import GeminiClient, OpenRouterClient
 from .records import KEEP_NEW, CandidateStatus, Decision
 from .store import StateStore, binding_key
 
@@ -357,7 +358,9 @@ class SlackBot:
 def build_controller(store, config, bot_id, send):
     """구체 클래스를 조립해 컨트롤러와 SlackBot을 만든다(조립 루트)."""
     bot = SlackBot(send)
-    analyzer = RequirementAnalysisService(OpenRouterClient(config))
+    client_class = (GeminiClient if config.provider == PROVIDER_GEMINI
+                    else OpenRouterClient)
+    analyzer = RequirementAnalysisService(client_class(config))
     repository = RequirementDocumentRepository(store)
     settings = ControllerSettings(endings=config.endings, bot_id=bot_id)
     controller = RequirementController(store, analyzer, repository, bot,

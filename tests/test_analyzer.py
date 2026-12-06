@@ -113,6 +113,7 @@ class ConflictCheckTest(unittest.TestCase):
         sent = json.loads(llm.calls[0][1])
         self.assertEqual({'US-001', 'US-002', 'US-003'}, set(sent['stories']))
         self.assertEqual('add', sent['candidate']['action'])
+        self.assertIn('evidence', sent['candidate'])
         self.assertEqual(strict_schema(ConflictReport), llm.calls[0][2])
 
     def test_contradicting_answers_need_answer(self):

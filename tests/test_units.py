@@ -10,7 +10,7 @@ from fastreqs import documents as doc
 from fastreqs.analysis_service import RequirementAnalysisService
 from fastreqs.approval_processor import REJECTED_MESSAGE
 from fastreqs.config import Config
-from fastreqs.llm_client import OpenRouterClient
+from fastreqs.llm_client import GeminiClient, OpenRouterClient
 from fastreqs.models import Candidate
 from fastreqs.records import CandidateRecord, CandidateStatus
 from fastreqs.slack_bot import MAX_BLOCKS, SlackBot
@@ -161,7 +161,8 @@ class ConfigTest(unittest.TestCase):
 
     def make_config(self, **overrides):
         values = {'data_dir': Path('.'), 'bot_token': 'b', 'app_token': 'a',
-                  'api_key': 'k', 'model': 'm:free', 'audio_model': '',
+                  'provider': 'openrouter', 'api_key': 'k',
+                  'model': 'm:free', 'audio_model': '',
                   'endings': (),
                   'channels': frozenset()}
         values.update(overrides)
@@ -170,6 +171,25 @@ class ConfigTest(unittest.TestCase):
     def test_paid_model_rejected(self):
         with self.assertRaises(ValueError):
             self.make_config(model='paid-model').validate()
+
+    def test_gemini_needs_its_own_key(self):
+        config = self.make_config(provider='gemini', model='gemini-3.5-flash',
+                                  api_key='')
+        with self.assertRaisesRegex(ValueError, 'GEMINI_API_KEY'):
+            config.validate()
+
+    def test_unknown_provider_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'LLM_PROVIDER'):
+            self.make_config(provider='other').validate()
+
+    def test_gemini_payload_drops_openrouter_options(self):
+        client = GeminiClient(self.make_config(provider='gemini',
+                                               model='gemini-3.5-flash'))
+        payload = client._build_payload('s', 'u', {'type': 'object'})
+        self.assertNotIn('provider', payload)
+        self.assertNotIn('reasoning', payload)
+        self.assertEqual('low', payload['reasoning_effort'])
+        self.assertIn('generativelanguage', client.api_url)
 
     def test_missing_token_named(self):
         with self.assertRaisesRegex(ValueError, 'SLACK_APP_TOKEN'):

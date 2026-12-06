@@ -39,7 +39,7 @@
 | AnalysisRunner | Controller 부품 | 입력 경로별 분석 실행, 후보 생성, 전체 충돌 확인 | start(sourceId, correction=없음), checkAllConflicts(channelId), retry(channelId, sourceId) | `analysis_runner.py::AnalysisRunner` |
 | ApprovalProcessor | Controller 부품 | 승인·거절·충돌 선택 검증, 저장, 재시작 복구 | approve(decision), reject(decision), select(decision, keepId), recover() | `approval_processor.py::ApprovalProcessor` |
 | RequirementAnalysisService | Model | 새 대화에서 후보 추출, 요구사항 충돌 검사(유일한 위치), 음성 회의록 전사 | extractRequirements(newChat, clarification=없음): List~Candidate~, checkConflicts(existing, candidate=없음): List~Conflict~, transcribeMeeting(audio, audioFormat) | `analysis_service.py::RequirementAnalysisService` |
-| LlmClient | Model(인터페이스) | 외부 LLM 호출 창구. 재시도 1회, Retry-After 존중 | complete(systemPrompt, content, schema), transcribe(instruction, audio, audioFormat) | `ports.py::LlmClient`, `llm_client.py::OpenRouterClient` |
+| LlmClient | Model(인터페이스) | 외부 LLM 호출 창구. 재시도 1회, Retry-After 존중 | complete(systemPrompt, content, schema), transcribe(instruction, audio, audioFormat) | `ports.py::LlmClient`, `llm_client.py::OpenRouterClient`, `llm_client.py::GeminiClient` |
 | RequirementDocumentRepository | Model | 채널에 연결된 문서 읽기, 존재 확인, 승인된 변경 저장(추가·수정·삭제 공통) | findRequirements(channelId), exists(channelId, requirementId), save(channelId, change) | `document_repository.py::RequirementDocumentRepository` |
 | RequirementDocument | Model | Markdown 문서 구조. 섹션 파싱, 변경 패치, 전후 비교 | parseSections(text), buildPatch(candidate), renderDiff(patch) | `documents.py` |
 | Candidate | Model | 승인을 기다리는 변경 후보(후보ID, 내용, 상태, 버전). 상태 전이는 [9절](#9-상태기계-다이어그램) | - | `records.py::CandidateRecord`, `models.py::Candidate` |
@@ -70,7 +70,7 @@
 | AnalysisRunner | 입력 경로마다 분석을 하나씩 실행해 후보를 만들고(충돌 검사 요청 포함), 전체 충돌을 확인한다 | RequirementAnalysisService, RequirementDocumentRepository, RequirementDocument(승인 패치 미리 만들기), SlackBot |
 | ApprovalProcessor | 승인·거절·충돌 선택을 검증하고 작업 저널을 남겨 저장하고, 재시작 때 끝나지 않은 저장을 판별한다 | RequirementDocumentRepository, RequirementDocument(충돌 해소·기술 문서 패치), SlackBot, AnalysisRunner(문서가 바뀐 Story 후보 다시 만들기) |
 | RequirementAnalysisService | LLM으로 후보를 추출·검증하고, 요구사항 충돌을 검사하고(유일한 위치), 음성을 회의록으로 옮긴다 | LlmClient, RequirementDocument(Story 섹션 파싱), Candidate·Conflict(검증해 돌려줌) |
-| LlmClient | 외부 LLM에 구조화 JSON 완성과 음성 전사를 요청한다(재시도 1회) | - (외부 OpenRouter) |
+| LlmClient | 외부 LLM에 구조화 JSON 완성과 음성 전사를 요청한다(재시도 1회) | - (외부 OpenRouter 또는 Gemini API) |
 | RequirementDocumentRepository | 채널 폴더의 네 문서를 읽고, 존재를 확인하고, 승인된 패치를 저장·롤백한다 | RequirementDocument |
 | RequirementDocument | Markdown 섹션 파싱, 부분 패치, 전후 미리보기 | Requirement |
 | Candidate | 승인 전 변경 내용과 상태·버전을 기억한다 | Requirement |
@@ -161,6 +161,7 @@ classDiagram
         +transcribe(instruction, audio, audioFormat)
     }
     class OpenRouterClient
+    class GeminiClient
     class RequirementDocumentRepository {
         <<Model>>
         +findRequirements(channelId)
@@ -218,6 +219,7 @@ classDiagram
     RequirementAnalysisService --> LlmClient
     RequirementAnalysisService ..> RequirementDocument : 섹션 파싱
     OpenRouterClient ..|> LlmClient
+    OpenRouterClient <|-- GeminiClient
     RequirementDocumentRepository --> RequirementDocument
     RequirementDocument "1" o-- "0..*" Requirement : 담음
     RequirementAnalysisService ..> Candidate : 추출
@@ -524,7 +526,7 @@ sequenceDiagram
 ## 7. 유스케이스 다이어그램
 
 - 주 액터는 채널 참여자 한 종류다. 누구나 질문에 답하고 승인·거절·선택할 수 있다.
-- 보조 액터는 LLM(OpenRouter: 후보 추출, 충돌 판정, 음성 전사)과 요구사항 문서(로컬 Markdown 4종)다. Slack은 입력 창구라 시스템 경계(FastReqs Slack 봇)로 그린다.
+- 보조 액터는 LLM(OpenRouter 또는 Gemini API: 후보 추출, 충돌 판정, 음성 전사)과 요구사항 문서(로컬 Markdown 4종)다. Slack은 입력 창구라 시스템 경계(FastReqs Slack 봇)로 그린다.
 - 운영자의 최초 설정(FR-US-001)은 유스케이스에서 뺐다. Slack 밖 터미널에서 한 번 하는 준비 작업이고 채널 참여자와 주고받는 흐름이 없다. 운영자는 8절 컨텍스트 다이어그램에만 둔다.
 - 공통 단계(후보 추출, 충돌 검사, 문서 저장)는 «include»로 나눈다. 승인·거절은 각 유스케이스 본문에 있다(5절 명세). 수정(action=update)은 UC-01 흐름에 들어 있다.
 - «extend»: 보완 질문은 UC-01을, 회의록 업로드(음성 전사 포함)는 UC-01과 UC-02를(회의록에서 제외 후보도 나온다), 충돌 요구사항 선택은 UC-01의 5A 충돌 있음 분기를 확장한다. UC-03에서는 선택이 기본 흐름이라 «include»다.
@@ -551,7 +553,7 @@ flowchart LR
         choose(["충돌 요구사항<br/>선택"])
         save(["문서 저장"])
     end
-    llm[["LLM<br/>(OpenRouter)"]]
+    llm[["LLM<br/>(OpenRouter · Gemini)"]]
     docs[("요구사항 문서<br/>(Markdown 4종)")]
 
     user --- uc1
@@ -610,7 +612,7 @@ flowchart LR
     operator(("운영자"))
     slack["Slack<br/>(Socket Mode)"]
     sys(("FastReqs<br/>요구사항<br/>관리 시스템"))
-    llm[["LLM<br/>(OpenRouter)"]]
+    llm[["LLM<br/>(OpenRouter · Gemini)"]]
     docs[("요구사항 문서<br/>(Markdown 4종)")]
 
     member -->|"대화 · 회의록 · 음성 파일<br/>답변 · 승인 · 선택"| slack

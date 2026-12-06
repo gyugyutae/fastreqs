@@ -10,7 +10,7 @@ Windows 노트북에서 실행하는 승인 기반 Slack 요구사항 관리 데
 2. Slack 앱을 `slack-manifest.json`으로 생성. Socket Mode 활성화, App-Level Token의 `connections:write` 권한으로 **xapp** 토큰 생성.
 3. 워크스페이스에 설치하고 OAuth의 **xoxb** Bot Token 확보. 대상 채널에서 `/invite @FastReqs`.
 4. `demo.cmd` 실행: 새 `demo-documents` 폴더에 네 초기 Markdown 문서 복사. 이미 내용 있는 폴더는 덮어쓰지 않음.
-5. `configure.cmd` 실행: 없는 Slack/OpenRouter 키를 숨김 입력하고, 채널 링크/ID와 **노트북의 demo-documents 절대 경로** 입력. 설정은 `.env`, 연결/작업은 `data/mvp.db` 저장.
+5. `configure.cmd` 실행: 없는 Slack 키와 LLM 키(OpenRouter, 또는 `LLM_PROVIDER=gemini`이면 Gemini)를 숨김 입력하고, 채널 링크/ID와 **노트북의 demo-documents 절대 경로** 입력. 설정은 `.env`, 연결/작업은 `data/mvp.db` 저장.
 6. `start.cmd` 실행. 실행 중인 노트북과 인터넷 연결이 필요. Ctrl+C 종료.
 
 같은 봇은 한 컴퓨터에서만 실행한다. 데스크톱 프로세스 종료 후 노트북에서 실행한다. `.env`/`data`는 공유하지 않는다. 이전 초안의 fastreqs.db는 사용하지 않고 새 mvp.db를 사용한다.

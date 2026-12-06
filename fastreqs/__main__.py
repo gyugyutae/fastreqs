@@ -15,7 +15,7 @@ from pathlib import Path
 from dotenv import set_key
 
 from .approval_processor import IMPACT_ALIGNED
-from .config import ROOT, Config
+from .config import PROVIDER_ENV, PROVIDER_OPENROUTER, ROOT, Config
 from .documents import read_documents
 from .records import CandidateStatus
 from .store import StateStore
@@ -23,7 +23,6 @@ from .store import StateStore
 MIN_PYTHON = (3, 10)
 DEMO_FIXTURE = ROOT / 'demo-fixtures' / 'team-search'
 CHANNEL_ID_PATTERN = re.compile(r'(?:^|/)([CG][A-Z0-9]+)(?:/|$|\?)')
-SECRET_NAMES = ('SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN', 'OPENROUTER_API_KEY')
 FINISHED_STATUSES = (CandidateStatus.APPLIED, CandidateStatus.REPLACED)
 
 
@@ -52,10 +51,12 @@ def _ask_missing_secrets(config):
     """비어 있는 키를 숨김 입력으로 받아 .env에 저장한다."""
     settings = ROOT / '.env'
     settings.touch(exist_ok=True)
+    key_name = PROVIDER_ENV.get(config.provider,
+                                PROVIDER_ENV[PROVIDER_OPENROUTER])[0]
     current = {'SLACK_BOT_TOKEN': config.bot_token,
                'SLACK_APP_TOKEN': config.app_token,
-               'OPENROUTER_API_KEY': config.api_key}
-    for name in SECRET_NAMES:
+               key_name: config.api_key}
+    for name in current:
         if current[name]:
             continue
         secret = getpass(name + ' (입력 숨김): ').strip()
