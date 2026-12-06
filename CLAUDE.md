@@ -17,9 +17,9 @@
 ## 1. 설계와 코드 이름
 - 기준 설계는 `docs/02-설계/design.md` 하나다. 겹치던 이전 설계 파일은 지웠다. 남은 이력 자료(`docs/01-요구분석/*.pptx`, `FastReqs_UI설계(이전).pdf`, 데모 영상)는 제출·발표 기록이므로 고치지 않는다.
 - 설계 클래스는 영문 PascalCase, 오퍼레이션은 영문 camelCase. 코드는 같은 클래스 이름과, 오퍼레이션을 snake_case로 옮긴 메서드 이름을 쓴다(collectChat → `collect_chat`). 사용자에게 보이는 문구만 한국어.
-- 오퍼레이션을 추가·변경하면 design.md의 클래스 다이어그램, 해당 시퀀스, 코드, `docs/04-리팩토링/리팩토링보고서.md` 대응표를 함께 바꾼다. 새 설계 클래스는 `tests/test_architecture.py`의 `DESIGN_TO_CODE`에도 넣는다.
-- 시퀀스 다이어그램은 design.md 5절 "작성 규칙"을 따른다.
-- 다이어그램을 바꾸면 design.md의 Mermaid 블록을 mermaid-cli로 렌더링해 `docs/02-설계/FastReqs_클래스다이어그램.png`, `FastReqs_시퀀스_UC-0N.png`를 덮어쓴다.
+- 오퍼레이션을 추가·변경하면 design.md의 클래스 다이어그램, 해당 시퀀스(또는 3절 연산 근거 표), CRC 카드, 상태기계(상태 전이에 쓰이면), 코드, `docs/04-리팩토링/리팩토링보고서.md` 대응표를 함께 바꾼다. 새 설계 클래스는 `tests/test_architecture.py`의 `DESIGN_TO_CODE`에도 넣는다.
+- 시퀀스 다이어그램은 design.md 5절 "작성 규칙"을 따른다. 이전 자료와 달라지는 결정은 design.md 10절 "이전 활동과 차이"에 이전·지금·이유를 적는다.
+- 다이어그램을 바꾸면 바꾼 Mermaid 블록마다 mermaid-cli로 렌더링해 `docs/02-설계/`의 같은 이름 PNG를 덮어쓴다(그림 목록은 design.md 머리말). 설치돼 있지 않으면 `npx -y @mermaid-js/mermaid-cli@latest -i 입력.mmd -o 출력.png -b white -s 2`.
 
 ## 2. 한 곳에서만 하는 일
 - 요구사항 충돌 검사: `RequirementAnalysisService.check_conflicts`만.
@@ -84,12 +84,12 @@ uv venv && uv pip install -r requirements-dev.txt   # 최초 1회
 - 구조·이름·설계 문서가 바뀌는 변경을 마치면 커밋 전에 `design-reviewer`로 검토하고, 지적을 고치거나 고치지 않는 이유를 결과 보고에 적는다. 오타·숫자 같은 작은 변경에는 쓰지 않는다.
 - 검토자를 부르지 않는 코드 변경(버그 수정 등)도 6절에서 "리뷰"로 표시한 규칙은 직접 점검하고 결과 보고에 적는다.
 - Windows에서도 돌아가야 한다(CI의 windows-latest가 확인한다).
-- CI는 main 푸시·PR마다 돌고 수동 실행도 된다. 푸시 후 결과를 확인한다(9절). CI가 빨간색이면 완료가 아니다. 검사를 끄거나 매트릭스를 줄여서 통과시키지 않는다.
+- CI는 PR과 main 푸시(병합)마다 돌고 수동 실행도 된다. PR의 CI 결과를 확인한다(9절). CI가 빨간색이면 완료가 아니고 병합하지 않는다. 검사를 끄거나 매트릭스를 줄여서 통과시키지 않는다.
 
 ## 9. 커밋·푸시
 - 커밋은 사용자 git 신원으로만 한다. Claude/AI 표시(`Co-Authored-By`, "Generated with") 금지.
 - 사용자가 요청할 때만 커밋·푸시한다.
-- 작업 브랜치는 main 하나를 쓰고 main에 바로 푸시한다(브랜치 보호 없음, 2026-11-17 사용자 결정). 그래서 CI는 푸시를 막지 않고 푸시 뒤에 결과를 낸다. 푸시 전에 8절 검사를 로컬에서 모두 통과시키고, 푸시 후 `gh run list -R gyugyutae/fastreqs -L 1`로 CI 결과를 확인한다. 실패하면 바로 고쳐 다시 푸시하고 사용자에게 알린다.
+- 작업 브랜치를 만들어 PR을 올리고, CI 통과 후 병합한다. main에 바로 푸시하지 않는다(2026-12-06 사용자 결정. 2026-11-17의 main 직접 푸시 방식을 대체). 푸시 전에 8절 검사를 로컬에서 모두 통과시키고, PR을 올린 뒤 `gh pr checks -R gyugyutae/fastreqs <PR 번호>`(또는 `gh run list -R gyugyutae/fastreqs -b <브랜치> -L 1`)로 CI 결과를 확인한다. 실패하면 같은 브랜치에서 고쳐 다시 푸시하고 사용자에게 알린다.
 - 저장소 소유 계정은 `gyugyutae`다. 이 컴퓨터의 gh 기본 활성 계정은 `gyutaetae`라서 쓰기 권한이 없다(push 403). 푸시 전에 `gh api repos/gyugyutae/fastreqs --jq '{archived, push: .permissions.push}'`로 확인하고, push가 false면 `gh auth switch -u gyugyutae`로 바꿔 푸시한 뒤 `gh auth switch -u gyutaetae`로 되돌린다.
 - 저장소는 보관(archive, 읽기 전용)하지 않고 일반 상태로 운영한다(2026-11-17 사용자 결정). 보관 상태로 바뀌어 있으면 사용자에게 알리고 해제 여부를 묻는다.
 

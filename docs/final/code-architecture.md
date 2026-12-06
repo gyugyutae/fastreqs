@@ -7,7 +7,7 @@
 |---|---|---|
 | SlackBot «View» | slack_bot.py | Bolt Socket Mode, 이벤트·버튼 수신, 파일 다운로드, 메시지 블록 구성. 유일한 화면. 업무 판단은 컨트롤러에 위임 |
 | (SlackBot 보조) | slack_blocks.py | Block Kit 블록 조립 함수(카드 제목·작은 글씨·코드 블록·버튼 색, 결정 후 처리자·시각 표시). 모양만 만들고 내용·판단은 SlackBot이 정한다 |
-| RequirementController «Controller» | controller.py | 설계 오퍼레이션(collectChat, startAnalysis, onApproved, onRejected, onSelected, checkAllConflicts)을 받아 아래 세 부품에 위임 |
+| RequirementController «Controller» | controller.py | 설계 오퍼레이션(collectChat, startAnalysis, onApproved, onRejected, onSelected, checkAllConflicts, retryAnalysis, resumeOpenCandidates, recoverPendingOperations)을 받아 아래 세 부품에 위임(resumeOpenCandidates는 열린 후보를 직접 다시 보임) |
 | ChatCollector | chat_collector.py | 사용자 메시지 필터, 회의록 파일 검사(음성 파일은 분석 서비스로 전사 후 같은 경로), 스레드 답글 분류, 시작 조건(분석 요청·종료 키워드·충돌 확인) 판별 |
 | AnalysisRunner | analysis_runner.py | 입력 경로별 단일 분석·후속 요청, 문서 스냅샷, 대상 없음 처리, 충돌 검사 요청, 후보 생성·교체, 전체 충돌 확인 |
 | ApprovalProcessor | approval_processor.py | 승인·거절·충돌 선택 검증, 작업 저널, 저장, 기술 후보 후속 생성, 재시작 복구 |
