@@ -1,16 +1,17 @@
 """리팩토링으로 분리한 단위(함수·클래스)의 단위 테스트."""
 
+import json
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from fastreqs import documents as doc
 from fastreqs.analysis_service import RequirementAnalysisService
 from fastreqs.approval_processor import REJECTED_MESSAGE
 from fastreqs.config import Config
-from fastreqs.llm_client import GeminiClient, OpenRouterClient
+from fastreqs.llm_client import ClaudeCliClient, GeminiClient, OpenRouterClient
 from fastreqs.models import Candidate
 from fastreqs.records import CandidateRecord, CandidateStatus
 from fastreqs.slack_bot import MAX_BLOCKS, SlackBot
@@ -177,6 +178,30 @@ class ConfigTest(unittest.TestCase):
                                   api_key='')
         with self.assertRaisesRegex(ValueError, 'GEMINI_API_KEY'):
             config.validate()
+
+    def test_claude_cli_needs_no_api_key(self):
+        self.make_config(provider='claude-cli', model='sonnet',
+                         api_key='').validate()
+
+    def test_claude_cli_returns_structured_output(self):
+        client = ClaudeCliClient(self.make_config(provider='claude-cli',
+                                                  model='sonnet'))
+        finished = MagicMock(stdout=json.dumps(
+            {'is_error': False, 'structured_output': {'candidates': []}}))
+        with patch('fastreqs.llm_client.shutil.which',
+                   return_value='/bin/claude'), \
+                patch('fastreqs.llm_client.subprocess.run',
+                      return_value=finished) as run:
+            raw = client.complete('s', 'u', {'type': 'object'})
+        self.assertEqual({'candidates': []}, json.loads(raw))
+        self.assertEqual('u', run.call_args.kwargs['input'])
+        self.assertIn('--json-schema', run.call_args.args[0])
+
+    def test_claude_cli_without_gemini_key_rejects_audio(self):
+        client = ClaudeCliClient(self.make_config(provider='claude-cli',
+                                                  model='sonnet', api_key=''))
+        with self.assertRaisesRegex(RuntimeError, '음성 전사 모델'):
+            client.transcribe('i', b'a', 'mp3')
 
     def test_unknown_provider_rejected(self):
         with self.assertRaisesRegex(ValueError, 'LLM_PROVIDER'):

@@ -1,7 +1,9 @@
 """외부 LLM HTTP 호출만 맡는 클라이언트(설계의 LlmClient 구현).
 
 OpenRouterClient가 기본이고, GeminiClient는 Google Gemini API 무료 등급의
-OpenAI 호환 주소로 같은 요청을 보낸다(LLM_PROVIDER=gemini).
+OpenAI 호환 주소로 같은 요청을 보낸다(LLM_PROVIDER=gemini). ClaudeCliClient는
+실행 컴퓨터에 로그인된 Claude Code CLI(`claude -p`)로 JSON 완성을 요청하고,
+음성 전사는 GeminiClient에 맡긴다(LLM_PROVIDER=claude-cli).
 
 프롬프트 내용이나 결과 검증은 모른다. 일시 오류는 한 번만 다시 시도하고
 Retry-After를 존중한다.
@@ -13,6 +15,9 @@ Retry-After를 존중한다.
 """
 
 import base64
+import json
+import shutil
+import subprocess
 import time
 
 import httpx
@@ -28,10 +33,14 @@ DEFAULT_RETRY_DELAY_SECONDS = 2
 MIN_RETRY_DELAY_SECONDS = 1
 MAX_RETRY_DELAY_SECONDS = 60
 HTTP_ERROR_THRESHOLD = 400
+CLAUDE_COMMAND = 'claude'
+CLAUDE_TIMEOUT_SECONDS = 180
+NO_CLAUDE = ('Claude Code CLI(claude)를 찾지 못했습니다. '
+             '설치·로그인을 확인해주세요.')
 FORMAT_ERROR = '모델 결과 형식 검증 실패. 다시 분석해주세요.'
 CONNECTION_ERROR = '모델 연결 실패. 입력은 유지됩니다.'
-NO_AUDIO_MODEL = ('음성 전사 모델이 없습니다. '
-                  'OPENROUTER_AUDIO_MODEL을 설정해주세요.')
+NO_AUDIO_MODEL = ('음성 전사 모델이 없습니다. OPENROUTER_AUDIO_MODEL(또는 '
+                  'Gemini 키와 GEMINI_AUDIO_MODEL)을 설정해주세요.')
 
 
 def _retry_delay(response):
@@ -175,3 +184,77 @@ class GeminiClient(OpenRouterClient):
     def _provider_options():
         """Gemini가 받는 요청 옵션."""
         return {'reasoning_effort': 'low'}
+
+
+class ClaudeCliClient:
+    """로그인된 Claude Code CLI(`claude -p`)로 구조화 JSON을 요청한다.
+
+    도구·MCP·설정 파일을 끄고 시스템 지시문과 JSON 스키마만 넘긴다.
+    CLI는 오디오를 받지 않으므로 전사는 GeminiClient에 맡긴다.
+
+    Attributes:
+        config: model(Claude 모델 별칭), api_key·audio_model(전사용 Gemini)을
+            가진 설정 객체.
+    """
+
+    def __init__(self, config):
+        """설정을 보관한다."""
+        self.config = config
+
+    def _command(self, system_prompt, schema):
+        """Claude -p 실행 인자를 만든다.
+
+        Raises:
+            RuntimeError: claude 명령을 찾지 못한 경우.
+        """
+        executable = shutil.which(CLAUDE_COMMAND)
+        if not executable:
+            raise RuntimeError(NO_CLAUDE)
+        return [executable, '-p', '--model', self.config.model,
+                '--output-format', 'json', '--json-schema', json.dumps(schema),
+                '--system-prompt', system_prompt, '--tools', '',
+                '--strict-mcp-config', '--setting-sources', '',
+                '--no-session-persistence', '--effort', 'low']
+
+    def complete(self, system_prompt, user_content, schema):
+        """CLI로 스키마에 맞춘 JSON 문자열을 받는다(실패 시 재시도 1회).
+
+        Args:
+            system_prompt: 시스템 지시문.
+            user_content: 분석 자료(JSON 문자열). 표준 입력으로 넘긴다.
+            schema: 응답이 따라야 할 JSON 스키마.
+
+        Returns:
+            모델이 만든 JSON 문자열.
+
+        Raises:
+            RuntimeError: CLI가 없거나, 실행·형식이 두 번 모두 실패한 경우.
+        """
+        command = self._command(system_prompt, schema)
+        for attempt in range(MAX_ATTEMPTS):
+            try:
+                finished = subprocess.run(
+                    command, input=user_content, capture_output=True,
+                    text=True, encoding='utf-8',
+                    timeout=CLAUDE_TIMEOUT_SECONDS, check=False)
+                output = json.loads(finished.stdout)
+                if not output.get('is_error') and output.get(
+                        'structured_output') is not None:
+                    return json.dumps(output['structured_output'],
+                                      ensure_ascii=False)
+            except (subprocess.TimeoutExpired, ValueError):
+                pass
+            if attempt == MAX_ATTEMPTS - 1:
+                raise RuntimeError(FORMAT_ERROR)
+        raise RuntimeError(FORMAT_ERROR)
+
+    def transcribe(self, instruction, audio, audio_format):
+        """음성 전사를 GeminiClient에 맡긴다.
+
+        Raises:
+            RuntimeError: Gemini 키·전사 모델이 없거나 호출이 실패한 경우.
+        """
+        if not self.config.api_key:
+            raise RuntimeError(NO_AUDIO_MODEL)
+        return GeminiClient(self.config).transcribe(instruction, audio,
+                                                    audio_format)

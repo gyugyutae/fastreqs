@@ -15,7 +15,13 @@ from pathlib import Path
 from dotenv import set_key
 
 from .approval_processor import IMPACT_ALIGNED
-from .config import PROVIDER_ENV, PROVIDER_OPENROUTER, ROOT, Config
+from .config import (
+    PROVIDER_CLAUDE_CLI,
+    PROVIDER_ENV,
+    PROVIDER_OPENROUTER,
+    ROOT,
+    Config,
+)
 from .documents import read_documents
 from .records import CandidateStatus
 from .store import StateStore
@@ -54,8 +60,9 @@ def _ask_missing_secrets(config):
     key_name = PROVIDER_ENV.get(config.provider,
                                 PROVIDER_ENV[PROVIDER_OPENROUTER])[0]
     current = {'SLACK_BOT_TOKEN': config.bot_token,
-               'SLACK_APP_TOKEN': config.app_token,
-               key_name: config.api_key}
+               'SLACK_APP_TOKEN': config.app_token}
+    if config.provider != PROVIDER_CLAUDE_CLI:
+        current[key_name] = config.api_key
     for name in current:
         if current[name]:
             continue

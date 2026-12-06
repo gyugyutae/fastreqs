@@ -19,12 +19,18 @@ DEFAULT_END_KEYWORDS = '수고하셨습니다,회의 종료,오늘 회의는 여
 FREE_MODEL_SUFFIX = ':free'
 PROVIDER_OPENROUTER = 'openrouter'
 PROVIDER_GEMINI = 'gemini'
+PROVIDER_CLAUDE_CLI = 'claude-cli'
 DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash'
+DEFAULT_CLAUDE_MODEL = 'sonnet'
+DEFAULT_CLI_AUDIO_MODEL = 'gemini-3.1-flash-lite'
 # 제공자별 (키 변수, 모델 변수, 오디오 모델 변수) 이름.
 PROVIDER_ENV = {
     PROVIDER_OPENROUTER: ('OPENROUTER_API_KEY', 'OPENROUTER_MODEL',
                           'OPENROUTER_AUDIO_MODEL'),
     PROVIDER_GEMINI: ('GEMINI_API_KEY', 'GEMINI_MODEL', 'GEMINI_AUDIO_MODEL'),
+    # 판단은 로그인된 Claude Code CLI, 음성 전사는 Gemini 키(선택).
+    PROVIDER_CLAUDE_CLI: ('GEMINI_API_KEY', 'CLAUDE_MODEL',
+                          'GEMINI_AUDIO_MODEL'),
 }
 
 
@@ -41,7 +47,7 @@ class Config:
         data_dir: SQLite 상태와 잠금 파일을 두는 폴더.
         bot_token: Slack Bot 토큰(xoxb).
         app_token: Slack App 토큰(xapp).
-        provider: LLM 제공자(openrouter 또는 gemini).
+        provider: LLM 제공자(openrouter, gemini, claude-cli).
         api_key: 제공자 API 키.
         model: 사용할 무료 모델 이름.
         audio_model: 음성 전사용 오디오 입력 모델. 비면 음성 파일 거절.
@@ -73,6 +79,9 @@ class Config:
         if provider == PROVIDER_GEMINI:
             model = os.getenv(model_name, DEFAULT_GEMINI_MODEL)
             audio_default = model
+        elif provider == PROVIDER_CLAUDE_CLI:
+            model = os.getenv(model_name, DEFAULT_CLAUDE_MODEL)
+            audio_default = DEFAULT_CLI_AUDIO_MODEL
         else:
             model = os.getenv(model_name, DEFAULT_MODEL)
             audio_default = ''
@@ -96,7 +105,8 @@ class Config:
                 아니거나, 필수 값이 비어 있는 경우.
         """
         if self.provider not in PROVIDER_ENV:
-            raise ValueError('LLM_PROVIDER는 openrouter 또는 gemini입니다.')
+            raise ValueError('LLM_PROVIDER는 openrouter, gemini, '
+                             'claude-cli 중 하나입니다.')
         if (self.provider == PROVIDER_OPENROUTER
                 and not self.model.endswith(FREE_MODEL_SUFFIX)):
             raise ValueError('이번 MVP는 :free 모델만 사용합니다.')
@@ -104,9 +114,10 @@ class Config:
         required = [
             ('SLACK_BOT_TOKEN', self.bot_token),
             ('SLACK_APP_TOKEN', self.app_token),
-            (key_name, self.api_key),
             (model_name, self.model),
         ]
+        if self.provider != PROVIDER_CLAUDE_CLI:
+            required.insert(2, (key_name, self.api_key))
         missing = [name for name, value in required if not value]
         if missing:
             raise ValueError('설정이 필요합니다: ' + ', '.join(missing))
