@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastreqs import documents as doc
+from fastreqs.analysis_runner import OPEN_CONFLICTS_NOTICE
 from fastreqs.analysis_service import RequirementAnalysisService
 from fastreqs.controller import ControllerSettings, RequirementController
 from fastreqs.document_repository import RequirementDocumentRepository
@@ -56,6 +57,18 @@ class ScriptedAnalyzer(RequirementAnalysisService):
     def check_conflicts(self, documents, candidate=None):
         """다음 충돌 결과를 돌려준다. 없으면 충돌 없음."""
         return self.conflicts.pop(0) if self.conflicts else []
+
+
+class FakeTranscriber:
+    """정해 둔 전사 결과를 순서대로 돌려주는 가짜 LLM."""
+
+    def __init__(self, transcripts):
+        self.transcripts = list(transcripts)
+        self.formats = []
+
+    def transcribe(self, instruction, audio, audio_format):
+        self.formats.append(audio_format)
+        return self.transcripts.pop(0)
 
 
 class FlowTestBase(unittest.TestCase):
@@ -209,9 +222,10 @@ class RequirementFlowTest(FlowTestBase):
         upload = {'channel': 'C1', 'user': 'U1', 'ts': '2',
                   'subtype': 'file_share',
                   'files': [{'id': 'F1', 'name': 'meeting.md', 'size': 20}]}
-        controller.collect_chat('T1', upload, lambda _: '월간 보고서 요청')
+        meeting = '월간 보고서 요청'.encode()
+        controller.collect_chat('T1', upload, lambda _: meeting)
         controller.collect_chat('T1', {**upload, 'ts': '3'},
-                                lambda _: '월간 보고서 요청')
+                                lambda _: meeting)
         self.assertEqual(2, len(self.store.find_all('source')))
         controller.collect_chat('T1', {'channel': 'C1', 'user': 'U1',
                                        'ts': '4', 'thread_ts': '2',
@@ -224,6 +238,39 @@ class RequirementFlowTest(FlowTestBase):
         self.assertEqual(CandidateStatus.REPLACED, self.status_of(question))
         self.assertEqual(0, self.channel_source()['cursor'])
         self.assertNotIn('일반 채널 대화', str(controller.analyzer.calls))
+
+    def test_audio_upload_becomes_meeting_thread(self):
+        controller = self.make_controller([[make_candidate()]])
+        transcripts = ['월간 보고서가 필요합니다', '다르게 옮긴 글']
+        controller.analyzer.llm_client = FakeTranscriber(transcripts)
+        upload = {'channel': 'C1', 'user': 'U1', 'ts': '2',
+                  'subtype': 'file_share',
+                  'files': [{'id': 'F1', 'name': 'MEETING.M4A', 'size': 9}]}
+        controller.collect_chat('T1', upload, lambda _: b'audio')
+        controller.collect_chat('T1', {**upload, 'ts': '3'},
+                                lambda _: b'audio')
+        file_sources = [source for source in self.store.find_all('source')
+                        if source['content']]
+        self.assertEqual(1, len(file_sources))
+        self.assertIn('월간 보고서가 필요합니다', file_sources[0]['content'])
+        self.assertEqual('m4a', controller.analyzer.llm_client.formats[0])
+        self.assertIn('월간 보고서가 필요합니다', str(self.sent))
+        self.assertIn('같은 회의록이 이미 있습니다', str(self.sent))
+        controller.collect_chat('T1', {'channel': 'C1', 'user': 'U1',
+                                       'ts': '4', 'thread_ts': '2',
+                                       'text': '<@BOT> 분석해줘'})
+        self.assertIn('월간 보고서가 필요합니다',
+                      str(controller.analyzer.calls))
+
+    def test_audio_transcription_failure_creates_no_source(self):
+        controller = self.make_controller()
+        controller.analyzer.llm_client = FakeTranscriber([''])
+        upload = {'channel': 'C1', 'user': 'U1', 'ts': '2',
+                  'subtype': 'file_share',
+                  'files': [{'id': 'F1', 'name': 'a.mp3', 'size': 9}]}
+        controller.collect_chat('T1', upload, lambda _: b'audio')
+        self.assertEqual(1, len(self.store.find_all('source')))
+        self.assertIn('파일 확인 실패', str(self.sent))
 
     def test_busy_decision_and_followup(self):
         controller = self.make_controller()
@@ -426,6 +473,15 @@ class ConflictFlowTest(FlowTestBase):
         controller = self.make_controller()
         controller.check_all_conflicts(BINDING)
         self.assertEqual('요구사항 충돌이 없습니다.', self.sent[-1][1])
+
+    def test_full_scan_with_only_open_conflicts(self):
+        pair = Conflict(requirement_ids=['US-001', 'US-003'],
+                        reason='두 요구사항을 동시에 만족할 수 없다')
+        controller = self.make_controller(conflicts=[[pair], [pair]])
+        controller.check_all_conflicts(BINDING)
+        controller.check_all_conflicts(BINDING)
+        self.assertEqual(1, len(self.store.find_candidates(kind='conflict')))
+        self.assertEqual(OPEN_CONFLICTS_NOTICE, self.sent[-1][1])
 
     def test_missing_target_shows_not_found(self):
         controller = self.make_controller(

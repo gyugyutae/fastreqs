@@ -2,7 +2,10 @@
 
 Slack 메시지를 입력 경로(채널 대화 또는 회의록 스레드)에 저장하고, 시작
 조건(분석 요청, 종료 키워드, 충돌 확인 요청)을 만나면 컨트롤러에 알린다.
+음성 녹음 파일은 분석 서비스로 글로 옮겨 .md 회의록과 같은 경로로 저장한다.
 """
+
+import hashlib
 
 from . import documents as doc
 from .records import CandidateStatus
@@ -10,6 +13,12 @@ from .store import binding_key
 
 MEETING_FILE_SUFFIX = '.md'
 MAX_MEETING_FILE_BYTES = 1_000_000
+AUDIO_FORMATS = ('mp3', 'm4a', 'wav')
+MAX_AUDIO_FILE_BYTES = 25_000_000
+TRANSCRIPT_PREVIEW_CHARS = 3000
+BYTES_PER_MB = 1_000_000
+MEETING_LIMIT = f'최대 {MAX_MEETING_FILE_BYTES // BYTES_PER_MB} MB'
+AUDIO_LIMIT = f'최대 {MAX_AUDIO_FILE_BYTES // BYTES_PER_MB} MB'
 ANALYZE_KEYWORD = '분석'
 CONFLICT_KEYWORD = '충돌'
 ALLOWED_SUBTYPES = (None, 'file_share')
@@ -21,23 +30,68 @@ def _is_user_message(event):
             and event.get('subtype') in ALLOWED_SUBTYPES)
 
 
+def audio_format_of(file_info):
+    """첨부 파일이 음성 녹음이면 형식(mp3 등)을, 아니면 None을 돌려준다.
+
+    Args:
+        file_info: Slack 파일 정보 딕셔너리.
+
+    Returns:
+        AUDIO_FORMATS 중 하나 또는 None.
+    """
+    suffix = file_info.get('name', '').lower().rpartition('.')[2]
+    return suffix if suffix in AUDIO_FORMATS else None
+
+
+def read_audio_file(file_info, download):
+    """음성 파일 하나를 검사하고 바이트를 돌려준다.
+
+    Args:
+        file_info: Slack 파일 정보 딕셔너리.
+        download: 첨부 파일을 바이트로 내려받는 함수.
+
+    Returns:
+        음성 파일 바이트.
+
+    Raises:
+        ValueError: 비었거나 25 MB를 넘는 경우.
+    """
+    if file_info.get('size', 0) > MAX_AUDIO_FILE_BYTES:
+        raise ValueError(f'음성 파일은 {AUDIO_LIMIT}입니다.')
+    audio = download(file_info)
+    if not audio or len(audio) > MAX_AUDIO_FILE_BYTES:
+        raise ValueError(f'빈 음성 파일이거나 {AUDIO_LIMIT}를 넘습니다.')
+    return audio
+
+
 def read_meeting_file(files, download):
     """첨부 파일 한 개를 검사하고 내용을 돌려준다.
 
+    Args:
+        files: Slack 파일 정보 목록.
+        download: 첨부 파일을 바이트로 내려받는 함수.
+
+    Returns:
+        회의록 문자열.
+
     Raises:
-        ValueError: 파일 개수, 확장자, 크기 조건을 어긴 경우.
+        ValueError: 파일 개수, 확장자, 크기, 인코딩 조건을 어긴 경우.
     """
     if len(files) != 1:
-        raise ValueError('메시지당 .md 파일 하나만 올려주세요.')
+        raise ValueError('메시지당 파일 하나만 올려주세요.')
     file_info = files[0]
     name = file_info.get('name', '').lower()
     if (not name.endswith(MEETING_FILE_SUFFIX)
             or file_info.get('size', 0) > MAX_MEETING_FILE_BYTES):
-        raise ValueError('UTF-8 .md, 최대 1 MB만 지원합니다.')
-    content = download(file_info)
+        raise ValueError(f'UTF-8 .md({MEETING_LIMIT}) 또는 음성 파일'
+                         f'(.mp3/.m4a/.wav, {AUDIO_LIMIT})만 지원합니다.')
+    try:
+        content = download(file_info).decode('utf-8-sig')
+    except UnicodeDecodeError:
+        raise ValueError('UTF-8 Markdown 파일만 지원합니다.') from None
     too_large = len(content.encode('utf-8')) > MAX_MEETING_FILE_BYTES
     if too_large or not content.strip():
-        raise ValueError('빈 파일 또는 1 MB 초과 파일입니다.')
+        raise ValueError(f'빈 파일이거나 {MEETING_LIMIT}를 넘습니다.')
     return content
 
 
@@ -71,7 +125,7 @@ class ChatCollector:
         Args:
             workspace_id: Slack 워크스페이스 ID.
             event: Slack message 이벤트 딕셔너리.
-            download: 첨부 파일을 문자열로 내려받는 함수.
+            download: 첨부 파일을 바이트로 내려받는 함수.
         """
         channel_id = event.get('channel')
         binding_id = binding_key(workspace_id, str(channel_id))
@@ -94,15 +148,37 @@ class ChatCollector:
             return
         self._record_message(binding_id, file_source, event)
 
+    def _read_upload(self, files, download):
+        """첨부 파일을 회의록 문자열로 읽는다. 음성은 글로 옮긴다.
+
+        네트워크 호출(전사)이 있으므로 트랜잭션 밖에서 부른다.
+
+        Returns:
+            (회의록 문자열, 음성 파일 해시 또는 None).
+        """
+        audio_format = audio_format_of(files[0]) if len(files) == 1 else None
+        if audio_format is None:
+            return read_meeting_file(files, download), None
+        audio = read_audio_file(files[0], download)
+        # shortcut: 같은 음성을 다시 올려도 전사는 한 번 더 한다. 비용이 문제면
+        # 전사 전에 해시로 기존 경로를 찾는다.
+        try:
+            content = self.context.analyzer.transcribe_meeting(audio,
+                                                               audio_format)
+        except RuntimeError as error:
+            # 전사 오류 문구만 사용자에게 보인다(다른 RuntimeError는 숨김).
+            raise ValueError(str(error)) from None
+        return content, hashlib.sha256(audio).hexdigest()
+
     def _save_meeting_file(self, binding_id, channel_id, event, download):
-        """업로드된 .md 회의록을 새 입력 경로로 저장한다."""
+        """업로드된 회의록(.md 또는 음성)을 새 입력 경로로 저장한다."""
         ts = event['ts']
         view = self.context.view
         try:
-            content = read_meeting_file(event['files'], download)
+            content, digest = self._read_upload(event['files'], download)
             with self.store.transaction():
                 source, is_new = self.store.get_or_create_source(
-                    binding_id, ts, content)
+                    binding_id, ts, content, digest)
         except Exception as error:  # noqa: BLE001 - 사용자에게 안내한다.
             if isinstance(error, ValueError):
                 detail = str(error)
@@ -111,13 +187,20 @@ class ChatCollector:
             view.notify(channel_id, '파일 확인 실패: ' + detail, thread=ts)
             return
         if is_new:
-            self.context.notify_source(
-                source, '회의록을 저장했습니다. 이 스레드에서 '
-                '@FastReqs 분석해줘를 요청해주세요.')
+            self._announce_source(source, digest)
         else:
             view.notify(channel_id, '같은 회의록이 이미 있습니다. 기존 '
                         '스레드에서 분석해주세요: ' + str(source['thread']),
                         thread=ts)
+
+    def _announce_source(self, source, digest):
+        """새 회의록 저장을 알린다. 음성이면 옮긴 회의록도 보여준다."""
+        if digest:
+            preview = source['content'][:TRANSCRIPT_PREVIEW_CHARS]
+            self.context.notify_source(source, preview)
+        self.context.notify_source(
+            source, '회의록을 저장했습니다. 이 스레드에서 '
+            '@FastReqs 분석해줘를 요청해주세요.')
 
     def _find_thread_context(self, binding_id, thread, text):
         """스레드 답글이 어떤 후보·회의록에 속하는지 찾는다.

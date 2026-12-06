@@ -34,6 +34,7 @@ class Config:
         app_token: Slack App 토큰(xapp).
         api_key: OpenRouter API 키.
         model: 사용할 무료 모델 이름.
+        audio_model: 음성 전사용 오디오 입력 모델. 비면 음성 파일 거절.
         endings: 회의 종료로 보는 키워드.
         channels: 허용 채널 ID 집합.
     """
@@ -43,6 +44,7 @@ class Config:
     app_token: str
     api_key: str
     model: str
+    audio_model: str
     endings: tuple[str, ...]
     channels: frozenset[str]
 
@@ -60,6 +62,7 @@ class Config:
             app_token=os.getenv('SLACK_APP_TOKEN', ''),
             api_key=os.getenv('OPENROUTER_API_KEY', ''),
             model=os.getenv('OPENROUTER_MODEL', DEFAULT_MODEL),
+            audio_model=os.getenv('OPENROUTER_AUDIO_MODEL', ''),
             endings=tuple(_split_csv(endings)),
             channels=frozenset(_split_csv(os.getenv('SLACK_CHANNEL_IDS', ''))),
         )
