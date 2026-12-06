@@ -2,7 +2,7 @@
 
 이 문서가 FastReqs 설계의 기준이다. 클래스 이름, 오퍼레이션 이름, 시퀀스 다이어그램은 여기 내용을 따른다.
 이전 설계 파일(UC_design.pptx, 클래스목록_시퀀스.pptx, 클래스 다이어그램 hwp, UC-01 시퀀스 가이드·클래스 목록)은 이 문서로 합치고 지웠다. 처음 판은 git 커밋 2e049c8, 마지막 판은 3902809에 남아 있다. `FastReqs_UI설계(이전).pdf`는 화면 흐름만 참고하고, 이 문서와 다르면 이 문서를 따른다.
-다이어그램 그림 파일(`FastReqs_클래스다이어그램.png`, `FastReqs_시퀀스_UC-0*.png`)은 아래 Mermaid 원본을 렌더링한 것이다.
+다이어그램 그림 파일(`FastReqs_클래스다이어그램.png`, `FastReqs_시퀀스_UC-0*.png`, `FastReqs_유스케이스다이어그램.png`, `FastReqs_컨텍스트다이어그램.png`)은 아래 Mermaid 원본을 렌더링한 것이다.
 
 ## 1. 이름 규칙
 
@@ -376,3 +376,86 @@ sequenceDiagram
 ## 6. 설계와 코드의 연결
 
 설계 오퍼레이션과 코드 함수의 전체 대응표는 [리팩토링 보고서](../04-리팩토링/리팩토링보고서.md#설계-모듈과-코드-대응표)에 있다. 모듈별 책임은 [code-architecture](../final/code-architecture.md)를 본다.
+
+## 7. 유스케이스 다이어그램
+
+- 주 액터는 채널 참여자 한 종류다. 누구나 질문에 답하고 승인·거절·선택할 수 있다.
+- 보조 액터는 LLM(OpenRouter: 후보 추출, 충돌 판정, 음성 전사)과 요구사항 문서(로컬 Markdown 4종)다. Slack은 입력 창구라 시스템 경계(FastReqs Slack 봇)로 그린다.
+- 공통 단계(후보 추출, 충돌 검사, 문서 저장)는 «include»로 나눈다. 승인·거절은 각 유스케이스 본문에 있다(5절 명세). 보완 질문과 회의록 업로드(음성 전사 포함)는 UC-01을 «extend»한다.
+- Mermaid에는 유스케이스 다이어그램이 없어 flowchart로 그린다. 둥근 상자(`([ ])`)가 유스케이스다.
+
+```mermaid
+---
+config:
+  look: classic
+  theme: default
+---
+flowchart LR
+    user(("채널 참여자"))
+    subgraph sys["FastReqs (Slack 봇)"]
+        direction TB
+        clarify(["Who·What·Why<br/>보완 질문"])
+        upload(["회의록 업로드<br/>(.md · 음성 전사)"])
+        uc1(["UC-01<br/>요구사항 추가"])
+        uc2(["UC-02<br/>요구사항 제외"])
+        uc3(["UC-03<br/>전체 충돌 확인"])
+        extract(["요구사항<br/>후보 추출"])
+        check(["충돌 검사"])
+        exists(["대상 존재 확인"])
+        choose(["충돌 요구사항<br/>선택"])
+        save(["문서 저장"])
+    end
+    llm[["LLM<br/>(OpenRouter)"]]
+    docs[("요구사항 문서<br/>(Markdown 4종)")]
+
+    user --- uc1
+    user --- uc2
+    user --- uc3
+    clarify -.->|«extend»| uc1
+    upload -.->|«extend»| uc1
+    uc1 -.->|«include»| extract
+    uc1 -.->|«include»| check
+    uc1 -.->|«include»| save
+    uc2 -.->|«include»| extract
+    uc2 -.->|«include»| exists
+    uc2 -.->|«include»| save
+    uc3 -.->|«include»| check
+    uc3 -.->|«include»| choose
+    uc3 -.->|«include»| save
+    extract --- llm
+    check --- llm
+    upload --- llm
+    exists --- docs
+    save --- docs
+```
+
+## 8. 컨텍스트 다이어그램
+
+- 시스템(FastReqs) 하나와 바깥 대상 다섯을 그린다. 화살표는 오가는 정보다.
+- 채널 참여자는 Slack을 거쳐서만 시스템과 주고받는다. 운영자는 터미널에서 최초 설정만 한다.
+- 녹음 도구는 없다. 음성 파일은 사용자가 Slack에 올린다(FR-ADR-007).
+
+```mermaid
+---
+config:
+  look: classic
+  theme: default
+---
+flowchart LR
+    member(("채널 참여자"))
+    operator(("운영자"))
+    slack["Slack<br/>(Socket Mode)"]
+    sys(("FastReqs<br/>요구사항<br/>관리 시스템"))
+    llm[["LLM<br/>(OpenRouter)"]]
+    docs[("요구사항 문서<br/>(Markdown 4종)")]
+
+    member -->|"대화 · 회의록 · 음성 파일<br/>답변 · 승인 · 선택"| slack
+    slack -->|"제안 · 질문 · 결과"| member
+    slack -->|"메시지 · 파일 · 버튼 이벤트"| sys
+    sys -->|"안내 메시지 · 버튼"| slack
+    operator -->|"토큰 · 채널 · 문서 폴더 연결"| sys
+    sys -->|"분석 요청 · 음성"| llm
+    llm -->|"후보 · 충돌 판정 · 전사 결과"| sys
+    sys -->|"승인된 변경 저장"| docs
+    docs -->|"현재 요구사항"| sys
+```
