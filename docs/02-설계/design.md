@@ -39,7 +39,7 @@
 | AnalysisRunner | Controller 부품 | 입력 경로별 분석 실행, 후보 생성, 전체 충돌 확인 | start(sourceId, correction=없음), checkAllConflicts(channelId), retry(channelId, sourceId) | `analysis_runner.py::AnalysisRunner` |
 | ApprovalProcessor | Controller 부품 | 승인·거절·충돌 선택 검증, 저장, 재시작 복구 | approve(decision), reject(decision), select(decision, keepId), recover() | `approval_processor.py::ApprovalProcessor` |
 | RequirementAnalysisService | Model | 새 대화에서 후보 추출, 요구사항 충돌 검사(유일한 위치), 음성 회의록 전사 | extractRequirements(newChat, clarification=없음): List~Candidate~, checkConflicts(existing, candidate=없음): List~Conflict~, transcribeMeeting(audio, audioFormat) | `analysis_service.py::RequirementAnalysisService` |
-| LlmClient | Model(인터페이스) | 외부 LLM 호출 창구. 재시도 1회, Retry-After 존중 | complete(systemPrompt, content, schema), transcribe(instruction, audio, audioFormat) | `ports.py::LlmClient`, `llm_client.py::OpenRouterClient`, `llm_client.py::GeminiClient` |
+| LlmClient | Model(인터페이스) | 외부 LLM 호출 창구. 재시도 1회, Retry-After 존중 | complete(systemPrompt, content, schema), transcribe(instruction, audio, audioFormat) | `ports.py::LlmClient`, `llm_client.py::OpenRouterClient`, `llm_client.py::GeminiClient`, `llm_client.py::ClaudeCliClient` |
 | RequirementDocumentRepository | Model | 채널에 연결된 문서 읽기, 존재 확인, 승인된 변경 저장(추가·수정·삭제 공통) | findRequirements(channelId), exists(channelId, requirementId), save(channelId, change) | `document_repository.py::RequirementDocumentRepository` |
 | RequirementDocument | Model | Markdown 문서 구조. 섹션 파싱, 변경 패치, 전후 비교 | parseSections(text), buildPatch(candidate), renderDiff(patch) | `documents.py` |
 | Candidate | Model | 승인을 기다리는 변경 후보(후보ID, 내용, 상태, 버전). 상태 전이는 [9절](#9-상태기계-다이어그램) | - | `records.py::CandidateRecord`, `models.py::Candidate` |
@@ -162,6 +162,7 @@ classDiagram
     }
     class OpenRouterClient
     class GeminiClient
+    class ClaudeCliClient
     class RequirementDocumentRepository {
         <<Model>>
         +findRequirements(channelId)
@@ -220,6 +221,8 @@ classDiagram
     RequirementAnalysisService ..> RequirementDocument : 섹션 파싱
     OpenRouterClient ..|> LlmClient
     OpenRouterClient <|-- GeminiClient
+    ClaudeCliClient ..|> LlmClient
+    ClaudeCliClient ..> GeminiClient : 음성 전사 위임
     RequirementDocumentRepository --> RequirementDocument
     RequirementDocument "1" o-- "0..*" Requirement : 담음
     RequirementAnalysisService ..> Candidate : 추출
@@ -574,7 +577,7 @@ flowchart LR
         choose(["충돌 요구사항<br/>선택"])
         save(["문서 저장"])
     end
-    llm[["LLM<br/>(OpenRouter · Gemini)"]]
+    llm[["LLM<br/>(OpenRouter · Gemini · Claude)"]]
     docs[("요구사항 문서<br/>(Markdown 4종)")]
 
     user --- uc1
@@ -633,7 +636,7 @@ flowchart LR
     operator(("운영자"))
     slack["Slack<br/>(Socket Mode)"]
     sys(("FastReqs<br/>요구사항<br/>관리 시스템"))
-    llm[["LLM<br/>(OpenRouter · Gemini)"]]
+    llm[["LLM<br/>(OpenRouter · Gemini · Claude)"]]
     docs[("요구사항 문서<br/>(Markdown 4종)")]
 
     member -->|"대화 · 회의록 · 음성 파일<br/>답변 · 승인 · 선택"| slack

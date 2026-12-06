@@ -10,7 +10,7 @@
 - 후보: Who/What/Why 보완 질문, 상충 답변 선택 질문, 후보 정정(새 버전), 이월, 대상 없음 안내.
 - 요구사항 충돌(UC-01·UC-03): 새 후보와 기존 요구사항 충돌 시 선택 질문, `@FastReqs 충돌 확인`으로 전체 확인, 고른 하나만 남기고 나머지 제외.
 - 반영: Story/PRD 공동 승인, Spec/ADR 별도 승인, 수동 편집 감지 후 재승인, 작업 저널·롤백·재시작 판별.
-- 모델: OpenRouter 무료 모델 JSON 출력, 일시 오류 재시도 1회, Retry-After 존중. `LLM_PROVIDER=gemini`로 Gemini API 무료 등급 사용(GeminiClient). 2026-12-06 Gemini gemini-3.5-flash로 음성 전사(사람 목소리 포함 원문과 같음), 대시보드 추가·다크 모드 삭제·③ 충돌 감지를 실제 호출로 확인. 같은 날 OpenRouter 기본 무료 모델은 무료 제공이 끝나 404.
+- 모델: OpenRouter 무료 모델 JSON 출력, 일시 오류 재시도 1회, Retry-After 존중. `LLM_PROVIDER=gemini`로 Gemini API 무료 등급 사용(GeminiClient). `LLM_PROVIDER=claude-cli`로 로그인된 Claude Code CLI 사용(ClaudeCliClient, 2026-12-06 sonnet으로 ①~④ 전체 시나리오 실제 호출 확인: 추출 3~5초, ③ 충돌 감지, ④ 충돌 없음). 2026-12-06 Gemini gemini-3.5-flash로 음성 전사(사람 목소리 포함 원문과 같음), 대시보드 추가·다크 모드 삭제·③ 충돌 감지를 실제 호출로 확인. 같은 날 OpenRouter 기본 무료 모델은 무료 제공이 끝나 404.
 - 화면: 제안 카드에 제목·승인 범위·근거·코드 블록 전후 비교, 승인 녹색(primary)·거절 빨간색(danger) 버튼(충돌 선택 버튼은 기본색). 결정 후 카드는 버튼을 지우고 결과·처리자·시각을 남긴다.
 - 데모 자료: 음성 녹음 대본과 맥 `say`로 만든 .m4a(`demo-fixtures/meeting-inputs/03-*`), 실시간 채팅 대본(`04-live-chat-script.md`).
 

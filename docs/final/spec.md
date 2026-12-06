@@ -56,7 +56,7 @@ DB에는 대화/후보/버전/결정/이월/대기/복구 이력, Markdown에는
 복구도 실패하면 부분 반영/복구 대상 안내. 여러 파일에 완전한 원자적 저장을 보장한다고 표현하지 않는다.
 
 ## FR-US-010 모델 및 오류
-OpenRouter: nvidia/nemotron-3-super-120b-a12b:free. 설정에서 모델 교체 가능하나 유료 자동 전환 없음. `LLM_PROVIDER=gemini`이면 Gemini API 무료 등급(기본 gemini-3.5-flash)으로 같은 JSON 완성·음성 전사를 요청한다(FR-ADR-008).
+OpenRouter: nvidia/nemotron-3-super-120b-a12b:free. 설정에서 모델 교체 가능하나 유료 자동 전환 없음. `LLM_PROVIDER=gemini`이면 Gemini API 무료 등급(기본 gemini-3.5-flash)으로 같은 JSON 완성·음성 전사를 요청한다. `claude-cli`이면 봇 컴퓨터의 Claude Code CLI(기본 sonnet)로 JSON 완성을 받고 전사는 Gemini 키로 한다(FR-ADR-008).
 AI 결과는 구조/대상/필수정보 검증 후 후보로 저장. AI가 직접 파일을 쓰거나 승인하지 않음.
 일시적 오류 자동 재시도 1회, 호출 제한의 대기시간 존중, 설정/권한 오류 안내, [다시 분석].
 실패 범위를 완료 처리하지 않고 미결/입력을 유지. 재시도 루프 무제한 실행하지 않음.

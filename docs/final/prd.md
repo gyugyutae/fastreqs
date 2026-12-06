@@ -11,7 +11,7 @@ Slack 대화/회의록에서 요구사항 변경을 발견하고, 사람이 보�
 - 채널 참여자: 누구나 질문 답변·후보 정정·개별 승인/거절 가능. 한 사람의 발언도 후보 근거가 된다.
 - 운영자: Windows 노트북에서 Python 앱 실행 및 터미널 최초 설정. 채널 링크/ID와 로컬 폴더를 연결한다.
 - 실제 Slack 커스텀 앱, Bolt for Python/Slack SDK, Socket Mode. 실행 중인 노트북과 인터넷 연결이 필요하다.
-- OpenRouter 무료 모델 또는 Gemini API 무료 등급 사용(`LLM_PROVIDER`, FR-ADR-008). 앱 실행에 WSL/Docker/Codex는 필요하지 않다. 개발용 persuasion-review 하네스는 런타임과 별개다.
+- OpenRouter 무료 모델, Gemini API 무료 등급, 또는 봇 컴퓨터에 로그인된 Claude Code CLI 사용(`LLM_PROVIDER`, FR-ADR-008). 앱 실행에 WSL/Docker/Codex는 필요하지 않다. 개발용 persuasion-review 하네스는 런타임과 별개다.
 
 ## 범위
 채널 대화 수집·명시 요청/종료 키워드 분석, Markdown 회의록 스레드 분석, 음성 녹음 파일을 글로 옮긴 회의록 스레드 분석(녹음 기능 자체는 제외), Who/What/Why 보완, 후보 정정, 추가/수정/삭제 개별 결정, Story/PRD 공동 반영, Spec/ADR 별도 결정, 미결 이월, 중복/재분석/수동 편집/저장 실패/재시작 보호를 포함한다.
