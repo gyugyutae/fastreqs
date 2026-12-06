@@ -283,10 +283,36 @@ class SlackBotTest(unittest.TestCase):
         self.assertEqual([('approve', 'primary'), ('reject', 'danger')],
                          styles)
         self.assertEqual('header', blocks[0]['type'])
-        self.assertIn('추가 · US-004', blocks[0]['text']['text'])
-        diff = [block['text']['text'] for block in blocks
-                if block['type'] == 'section'][-1]
-        self.assertTrue(diff.startswith('```'))
+        self.assertEqual('➕ 요구사항 추가', blocks[0]['text']['text'])
+        body = blocks[1]['text']['text']
+        self.assertIn('*US-004 월간 보고서*', body)
+        self.assertIn('*Why*  ', body)
+        self.assertNotIn('비어 있음', body)
+        self.assertNotIn('@@', str(blocks))
+
+    def test_missing_field_marked_empty(self):
+        self.record.payload['story']['why'] = ''
+        self.bot.propose_change('C1', self.record)
+        body = self.sent[0][2]['blocks'][1]['text']['text']
+        self.assertIn('*Why*  ⚠️ *비어 있음*', body)
+
+    def test_delete_card_strikes_existing_story(self):
+        self.record.payload = make_candidate('delete', 'US-003').model_dump()
+        self.record.target = 'US-003'
+        self.bot.propose_change('C1', self.record)
+        blocks = self.sent[0][2]['blocks']
+        self.assertEqual('➖ 요구사항 제외', blocks[0]['text']['text'])
+        body = blocks[1]['text']['text']
+        self.assertIn('~*US-003 CSV 내보내기*~', body)
+        self.assertIn('~*Who*  팀 관리자~', body)
+
+    def test_question_card_shows_missing_why(self):
+        self.record.payload['story']['why'] = ''
+        self.record.payload['question'] = '왜 필요한가요?'
+        self.bot.ask_question('C1', self.record)
+        texts = str(self.sent[0][2]['blocks'])
+        self.assertIn('⚠️ *비어 있음*', texts)
+        self.assertIn('왜 필요한가요?', texts)
 
     def test_mrkdwn_special_characters_escaped(self):
         self.record.payload['evidence'] = '<@U1> & <!channel>'
@@ -314,7 +340,7 @@ class SlackBotTest(unittest.TestCase):
         self.assertIn('<!date^', footer)
 
     def test_too_long_preview_rejected(self):
-        self.record.payload['evidence'] = 'x' * 2800 * MAX_BLOCKS
+        self.record.payload['story']['what'] = 'x' * 2800 * MAX_BLOCKS
         with self.assertRaises(ValueError):
             self.bot.propose_change('C1', self.record)
         self.assertEqual([], self.sent)
@@ -339,8 +365,30 @@ class SlackBotTest(unittest.TestCase):
         styles = {button.get('style')
                   for button in options['blocks'][-1]['elements']}
         self.assertEqual({None}, styles)
+        sides = options['blocks'][2]
+        self.assertEqual('sides:US-003,new', sides['block_id'])
+        self.assertIn('*기존 요구사항*', sides['fields'][0]['text'])
+        self.assertIn('*새 요구사항*', sides['fields'][1]['text'])
         self.assertIn('## US-003 CSV 내보내기', text)
         self.assertIn('## US-004 월간 보고서', text)
+
+    def test_conflict_decision_marks_kept_and_dropped(self):
+        self.record.status = CandidateStatus.CONFLICTED
+        self.record.conflict = {'requirement_ids': ['US-003'],
+                                'reason': '동시에 불가'}
+        self.bot.ask_conflict_choice('C1', self.record)
+        message = {'ts': '1', 'blocks': self.sent[0][2]['blocks']}
+        client = MagicMock()
+        self.bot.workspace_id = 'T1'
+        body = {'channel': {'id': 'C1'}, 'user': {'id': 'U7'},
+                'message': message,
+                'actions': [{'value': 'c1:2:new'}]}
+        self.bot._decide(body, client, lambda _: '승인 반영 완료: x')
+        sides = client.chat_update.call_args.kwargs['blocks'][2]['fields']
+        self.assertTrue(sides[0]['text'].startswith('🗑️ *제외*'))
+        self.assertIn('~*US-003 CSV 내보내기*~', sides[0]['text'])
+        self.assertTrue(sides[1]['text'].startswith('✅ *남김*'))
+        self.assertNotIn('~', sides[1]['text'])
 
 
 class CandidateRecordTest(unittest.TestCase):

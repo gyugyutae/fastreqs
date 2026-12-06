@@ -41,6 +41,11 @@ ADR_FIELD_LABELS = (
 )
 
 SECTION_HEADER = re.compile(r'^## ((?:US|ADR)-\d{3,})(?:[^\n]*)\n', re.M)
+STORY_TITLE = re.compile(r'^## US-\d{3,} ?(?P<title>[^\n]*)', re.M)
+STORY_FIELD_LINE = re.compile(r'^- (?P<label>Who|What|Why|인수조건):[ \t]*'
+                              r'(?P<value>[^\n]*)', re.M)
+ACCEPTANCE_ITEM = re.compile(r'^[ \t]+- (?P<item>[^\n]+)', re.M)
+STORY_KEYS = {'Who': 'who', 'What': 'what', 'Why': 'why'}
 NEXT_SECTION = re.compile(r'^## ', re.M)
 PRD_TABLE_HEADER = re.compile(r'^\| Story ID \| 기능 \| 우선순위 \|', re.M)
 TABLE_DIVIDER = re.compile(r'^\|---[^\n]*\n', re.M)
@@ -182,6 +187,31 @@ def render_story(story_id, story):
             f"- What: {story['what']}\n"
             f"- Why: {story['why']}\n"
             f'- 인수조건:\n{criteria}\n')
+
+
+def parse_story(section):
+    """user-stories.md 섹션 하나를 Story 딕셔너리로 읽는다(render_story의 역).
+
+    Args:
+        section: '## US-001 제목'으로 시작하는 섹션 문자열.
+
+    Returns:
+        title, who, what, why, acceptance 키를 가진 딕셔너리. 없는 항목은
+        빈 문자열·빈 목록.
+    """
+    title = STORY_TITLE.search(section)
+    story = {'title': title['title'].strip() if title else '', 'who': '',
+             'what': '', 'why': '', 'acceptance': []}
+    for match in STORY_FIELD_LINE.finditer(section):
+        value = match['value'].strip()
+        if match['label'] in STORY_KEYS:
+            story[STORY_KEYS[match['label']]] = value
+            continue
+        rest = section[match.end():]
+        items = [item['item'].strip()
+                 for item in ACCEPTANCE_ITEM.finditer(rest.split('\n- ')[0])]
+        story['acceptance'] = [value, *items] if value else items
+    return story
 
 
 def _render_prd_row(story_id, story, priority):
