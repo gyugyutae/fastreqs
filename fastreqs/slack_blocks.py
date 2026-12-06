@@ -275,8 +275,12 @@ def shorten(text):
 
 
 def file_names(names):
-    """문서 이름 목록을 본문과 같은 굵기의 강조 글로 만든다."""
-    return '*' + escape(FILE_SEPARATOR.join(names)) + '*'
+    """문서 이름 목록을 본문과 같은 보통 글로 만든다.
+
+    Slack mrkdwn은 닫는 *에 한글 조사(에·에서)가 붙으면 굵게 처리하지 않고
+    별표를 그대로 보이므로 강조하지 않는다.
+    """
+    return escape(FILE_SEPARATOR.join(names))
 
 
 def document_story(candidate, story_id):

@@ -336,7 +336,7 @@ class SlackBotTest(unittest.TestCase):
         self.assertEqual('header', blocks[0]['type'])
         self.assertEqual('➕ 요구사항 추가', blocks[0]['text']['text'])
         self.assertEqual('section', blocks[1]['type'])
-        self.assertEqual('승인하면 *user-stories.md · prd.md*에 추가됩니다.',
+        self.assertEqual('승인하면 user-stories.md · prd.md에 추가됩니다.',
                          blocks[1]['text']['text'])
         body = blocks[2]['text']['text']
         self.assertIn('*US-004 월간 보고서*', body)
@@ -356,7 +356,7 @@ class SlackBotTest(unittest.TestCase):
         self.bot.propose_change('C1', self.record)
         blocks = self.sent[0][2]['blocks']
         self.assertEqual('➖ 요구사항 제외', blocks[0]['text']['text'])
-        self.assertEqual('승인하면 *user-stories.md · prd.md*에서 빠집니다.',
+        self.assertEqual('승인하면 user-stories.md · prd.md에서 빠집니다.',
                          blocks[1]['text']['text'])
         body = blocks[2]['text']['text']
         self.assertIn('~*US-003 CSV 내보내기*~', body)
