@@ -33,6 +33,9 @@ STALE_STORY_REFUSAL = ('관련 Story가 바뀌었습니다. '
                        '기술 변경안을 다시 검토해주세요.')
 REFRESHED_NOTICE = ('문서가 변경되어 새 미리보기를 만들었습니다. '
                     '다시 승인해주세요.')
+SAVE_FAILED_PREFIX = '저장 실패. 이전 상태를 유지/복구했습니다. '
+RETRY_APPROVAL_NOTICE = '다시 승인할 수 있습니다.'
+RETRY_SELECTION_NOTICE = '다시 선택할 수 있습니다.'
 STALE_CONFLICT_REFUSAL = ('문서가 바뀌어 충돌 정보가 오래되었습니다. '
                           '다시 확인해주세요.')
 TECH_DELETE_PAYLOAD = {'action': 'delete', 'spec_change': '',
@@ -299,8 +302,9 @@ class ApprovalProcessor:
         if failure.recovery_required:
             return ('부분 반영: 복구 필요 파일을 확인해주세요: '
                     + ', '.join(failure.written))
-        return ('저장 실패. 이전 상태를 유지/복구했습니다. '
-                '다시 승인할 수 있습니다.')
+        if record.status == CandidateStatus.CONFLICTED:
+            return SAVE_FAILED_PREFIX + RETRY_SELECTION_NOTICE
+        return SAVE_FAILED_PREFIX + RETRY_APPROVAL_NOTICE
 
     # ----- 기술 문서 후속 변경 -----
 

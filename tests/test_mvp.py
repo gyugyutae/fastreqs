@@ -470,6 +470,23 @@ class ConflictFlowTest(FlowTestBase):
         result = restarted.on_selected(self.decision(record), KEEP_NEW)
         self.assertIn('승인 반영 완료', result)
 
+    def test_conflict_save_failure_asks_to_select_again(self):
+        # 충돌 선택 저장이 롤백되면 선택 대기로 돌아가고 '다시 선택'을 안내한다.
+        controller, record = self.analyze_conflicting_candidate()
+        before = self.read()
+        original = doc.atomic_write
+
+        def failing(path, content):
+            if Path(path).name == doc.PRD:
+                raise OSError('disk')
+            original(path, content)
+
+        with patch('fastreqs.documents.atomic_write', side_effect=failing):
+            result = controller.on_selected(self.decision(record), KEEP_NEW)
+        self.assertIn('다시 선택', result)
+        self.assertEqual(before, self.read())
+        self.assertEqual(CandidateStatus.CONFLICTED, self.status_of(record))
+
     def test_approve_button_cannot_skip_choice(self):
         controller, record = self.analyze_conflicting_candidate()
         before = self.read()
