@@ -92,7 +92,7 @@ class ADRChange(BaseModel):
 
 
 class Candidate(BaseModel):
-    """요구사항 변경 후보(설계의 RequirementCandidate).
+    """요구사항 변경 후보(설계의 Candidate).
 
     Attributes:
         why_evidence: Why를 뒷받침하는 원문 구절.

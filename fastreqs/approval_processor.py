@@ -39,6 +39,24 @@ TECH_DELETE_PAYLOAD = {'action': 'delete', 'spec_change': '',
                        'adr_change': None}
 
 
+def _rolled_back_status(record):
+    """저장을 되돌린 후보가 돌아갈 결정 대기 상태를 돌려준다.
+
+    저장 실패 롤백과 재시작 복구가 같은 규칙을 쓴다. 충돌 선택에서 온
+    후보(충돌 정보가 있는 후보)는 다시 선택을 기다리고, 나머지는 승인을
+    기다린다.
+
+    Args:
+        record: 저장을 되돌린 후보(CandidateRecord).
+
+    Returns:
+        CandidateStatus.CONFLICTED 또는 CandidateStatus.PENDING.
+    """
+    if record.conflict:
+        return CandidateStatus.CONFLICTED
+    return CandidateStatus.PENDING
+
+
 def is_final_decision(message):
     """결정 결과 메시지가 최종 결정(카드 닫기 대상)인지 돌려준다."""
     return message.startswith((APPLIED_PREFIX, REJECTED_MESSAGE,
@@ -269,15 +287,13 @@ class ApprovalProcessor:
 
     def _record_save_failure(self, operation, record, failure):
         """저장 실패 결과를 저널과 후보에 기록하고 안내 메시지를 돌려준다."""
-        restored = (CandidateStatus.CONFLICTED if record.conflict
-                    else CandidateStatus.PENDING)
         with self.store.transaction():
             if failure.recovery_required:
                 operation['state'] = OPERATION_RECOVERY_REQUIRED
                 record.status = CandidateStatus.APPLY_FAILED
             else:
                 operation['state'] = OPERATION_ROLLED_BACK
-                record.status = restored
+                record.status = _rolled_back_status(record)
             self.store.put('operation', operation)
             self.store.put_candidate(record)
         if failure.recovery_required:
@@ -394,7 +410,7 @@ class ApprovalProcessor:
             elif all(documents[name] == operation['before'][name]
                      for name in after):
                 operation['state'] = OPERATION_ROLLED_BACK
-                record.status = CandidateStatus.PENDING
+                record.status = _rolled_back_status(record)
             else:
                 operation['state'] = OPERATION_RECOVERY_REQUIRED
                 record.status = CandidateStatus.APPLY_FAILED

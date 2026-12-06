@@ -2,8 +2,8 @@
 
 설계 오퍼레이션과의 대응:
     extractRequirements(newChat)          -> extract_requirements()
-    checkConflict(existing, candidate)    -> check_conflicts()
-    transcribeMeeting(audio, format)      -> transcribe_meeting()
+    checkConflicts(existing, candidate)   -> check_conflicts()
+    transcribeMeeting(audio, audioFormat) -> transcribe_meeting()
 
 충돌 검사는 이 클래스의 check_conflicts() 한 곳에서만 한다. 후보가 있으면
 후보와 기존 요구사항을(UC-01), 후보가 없으면 기존 요구사항끼리(UC-03)
