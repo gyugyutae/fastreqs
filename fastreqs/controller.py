@@ -1,15 +1,15 @@
 """요구사항 컨트롤러(설계의 RequirementController, «Controller»).
 
 설계 오퍼레이션과의 대응(설계 camelCase -> 코드 snake_case):
-    collectChat(channelId, content)        -> collect_chat()
-    startAnalysis(sourceId, correction)    -> start_analysis()
-    onApproved(candidateId, userId)        -> on_approved()
-    onRejected(candidateId, userId)        -> on_rejected()
-    onSelected(conflictId, keepId, userId) -> on_selected()
-    checkAllConflicts(channelId)           -> check_all_conflicts()
-    retryAnalysis(channelId, sourceId)     -> retry_analysis()
-    resumeOpenCandidates()                 -> resume_open_candidates()
-    recoverPendingOperations()             -> recover_pending_operations()
+    collectChat(channelId, content)          -> collect_chat()
+    startAnalysis(sourceId, correction=없음) -> start_analysis()
+    onApproved(candidateId, userId)          -> on_approved()
+    onRejected(candidateId, userId)          -> on_rejected()
+    onSelected(conflictId, keepId, userId)   -> on_selected()
+    checkAllConflicts(channelId)             -> check_all_conflicts()
+    retryAnalysis(channelId, sourceId)       -> retry_analysis()
+    resumeOpenCandidates()                   -> resume_open_candidates()
+    recoverPendingOperations()               -> recover_pending_operations()
 
 컨트롤러는 유스케이스 순서만 조정하고, 실제 일은 세 부품에 나눠 맡긴다.
     ChatCollector     대화 수집과 시작 조건 판별
