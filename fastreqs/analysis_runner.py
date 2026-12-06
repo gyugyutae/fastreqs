@@ -18,6 +18,9 @@ from .store import new_id, utc_now
 ANALYZING_NOTICE = '요구사항 변경 후보를 분석하고 있습니다…'
 BUSY_NOTICE = '현재 분석 중입니다. 새 요청은 완료 후 이어서 처리하겠습니다.'
 NO_CANDIDATE_NOTICE = '요구사항 변경 후보가 없습니다.'
+OPEN_CONFLICTS_NOTICE = ('새 요구사항 충돌은 없습니다. '
+                         '이미 보낸 충돌 선택 질문에 '
+                         '답해 주세요.')
 
 
 @dataclass
@@ -357,8 +360,11 @@ class AnalysisRunner:
                       if record.is_active}
         new_conflicts = [conflict for conflict in conflicts
                          if tuple(conflict.requirement_ids) not in open_pairs]
-        if not new_conflicts:
+        if not conflicts:
             view.show_no_conflict(channel_id)
+            return
+        if not new_conflicts:
+            view.notify(channel_id, OPEN_CONFLICTS_NOTICE)
             return
         with self.store.transaction():
             source, _ = self.store.get_or_create_source(binding_id)

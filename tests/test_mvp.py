@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastreqs import documents as doc
+from fastreqs.analysis_runner import OPEN_CONFLICTS_NOTICE
 from fastreqs.analysis_service import RequirementAnalysisService
 from fastreqs.controller import ControllerSettings, RequirementController
 from fastreqs.document_repository import RequirementDocumentRepository
@@ -426,6 +427,15 @@ class ConflictFlowTest(FlowTestBase):
         controller = self.make_controller()
         controller.check_all_conflicts(BINDING)
         self.assertEqual('요구사항 충돌이 없습니다.', self.sent[-1][1])
+
+    def test_full_scan_with_only_open_conflicts(self):
+        pair = Conflict(requirement_ids=['US-001', 'US-003'],
+                        reason='두 요구사항을 동시에 만족할 수 없다')
+        controller = self.make_controller(conflicts=[[pair], [pair]])
+        controller.check_all_conflicts(BINDING)
+        controller.check_all_conflicts(BINDING)
+        self.assertEqual(1, len(self.store.find_candidates(kind='conflict')))
+        self.assertEqual(OPEN_CONFLICTS_NOTICE, self.sent[-1][1])
 
     def test_missing_target_shows_not_found(self):
         controller = self.make_controller(

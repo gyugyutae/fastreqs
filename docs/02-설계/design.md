@@ -31,17 +31,17 @@
 
 | 클래스 | 스테레오타입 | 책임 | 오퍼레이션 | 코드 |
 |---|---|---|---|---|
-| SlackBot | View | Slack 입력을 컨트롤러에 넘기고, 제안·질문·결과를 표시하는 유일한 화면 | sendChat(channelId, content), approve(candidateId), reject(candidateId), select(conflictId, keepId), proposeChange(candidate), askQuestion(candidate), askConflictChoice(candidate), showAdded(candidate), showRemoved(requirementId), showNotFound(requirementId), showNoConflict(), showError(message), notify(text) | `slack_bot.py::SlackBot` |
-| RequirementController | Controller | 수집 → 분석 → 충돌 검사 → 제안 → 결정 → 저장 순서를 조정 | collectChat(channelId, content), startAnalysis(channelId, trigger), onApproved(candidateId, userId), onRejected(candidateId, userId), onSelected(conflictId, keepId, userId), checkAllConflicts(channelId) | `controller.py::RequirementController` |
+| SlackBot | View | Slack 입력을 컨트롤러에 넘기고, 제안·질문·결과를 표시하는 유일한 화면 | sendChat(channelId, content), approve(candidateId), reject(candidateId), select(conflictId, keepId), proposeChange(candidate), askQuestion(candidate), askConflictChoice(candidate), showAdded(candidate), showRemoved(requirementId), showNotFound(requirementId), showNoConflict(), showError(message), notify(text), retry(sourceId) | `slack_bot.py::SlackBot` |
+| RequirementController | Controller | 수집 → 분석 → 충돌 검사 → 제안 → 결정 → 저장 순서를 조정 | collectChat(channelId, content), startAnalysis(sourceId, correction), onApproved(candidateId, userId), onRejected(candidateId, userId), onSelected(conflictId, keepId, userId), checkAllConflicts(channelId), retryAnalysis(channelId, sourceId), resumeOpenCandidates(), recoverPendingOperations() | `controller.py::RequirementController` |
 | ChatCollector | Controller 부품 | 대화 저장, 회의록 파일 검사, 시작 조건 판별 | collect(event) | `chat_collector.py::ChatCollector` |
-| AnalysisRunner | Controller 부품 | 입력 경로별 분석 실행, 후보 생성, 전체 충돌 확인 | start(sourceId), checkAllConflicts(channelId) | `analysis_runner.py::AnalysisRunner` |
-| ApprovalProcessor | Controller 부품 | 승인·거절·충돌 선택 검증, 저장, 재시작 복구 | approve(decision), reject(decision), select(decision, keepId) | `approval_processor.py::ApprovalProcessor` |
+| AnalysisRunner | Controller 부품 | 입력 경로별 분석 실행, 후보 생성, 전체 충돌 확인 | start(sourceId), checkAllConflicts(channelId), retry(channelId, sourceId) | `analysis_runner.py::AnalysisRunner` |
+| ApprovalProcessor | Controller 부품 | 승인·거절·충돌 선택 검증, 저장, 재시작 복구 | approve(decision), reject(decision), select(decision, keepId), recover() | `approval_processor.py::ApprovalProcessor` |
 | RequirementAnalysisService | Model | 새 대화에서 후보 추출, 요구사항 충돌 검사(유일한 위치) | extractRequirements(newChat): List~Candidate~, checkConflicts(existing, candidate): List~Conflict~ | `analysis_service.py::RequirementAnalysisService` |
 | LlmClient | Model(인터페이스) | 외부 LLM 호출 창구. 재시도 1회, Retry-After 존중 | complete(systemPrompt, content, schema) | `ports.py::LlmClient`, `llm_client.py::OpenRouterClient` |
 | RequirementDocumentRepository | Model | 채널에 연결된 문서 읽기, 존재 확인, 승인된 변경 저장(추가·수정·삭제 공통) | findRequirements(channelId), exists(channelId, requirementId), save(channelId, change) | `document_repository.py::RequirementDocumentRepository` |
 | RequirementDocument | Model | Markdown 문서 구조. 섹션 파싱, 변경 패치, 전후 비교 | parseSections(text), buildPatch(candidate), renderDiff(patch) | `documents.py` |
 | Candidate | Model | 승인을 기다리는 변경 후보(후보ID, 내용, 상태, 버전) | - | `records.py::CandidateRecord`, `models.py::Candidate` |
-| Requirement | Model | 문서의 요구사항 하나(US ID, Who/What/Why, 인수조건) | - | `models.py::Story` |
+| Requirement | Model | 문서의 요구사항 하나(US ID, 제목, Who/What/Why, 인수조건). US ID는 Story 필드가 아니라 문서 섹션 키 | - | `models.py::Story` |
 | Conflict | Model | 동시에 만족할 수 없는 요구사항 묶음과 이유 | - | `models.py::Conflict` |
 
 클래스는 시퀀스에서 이렇게 도출했다.
@@ -84,15 +84,19 @@ classDiagram
         +showNoConflict()
         +showError(message)
         +notify(text)
+        +retry(sourceId)
     }
     class RequirementController {
         <<Controller>>
         +collectChat(channelId, content)
-        +startAnalysis(channelId, trigger)
+        +startAnalysis(sourceId, correction)
         +onApproved(candidateId, userId)
         +onRejected(candidateId, userId)
         +onSelected(conflictId, keepId, userId)
         +checkAllConflicts(channelId)
+        +retryAnalysis(channelId, sourceId)
+        +resumeOpenCandidates()
+        +recoverPendingOperations()
     }
     class ChatCollector {
         +collect(event)
@@ -100,11 +104,13 @@ classDiagram
     class AnalysisRunner {
         +start(sourceId)
         +checkAllConflicts(channelId)
+        +retry(channelId, sourceId)
     }
     class ApprovalProcessor {
         +approve(decision)
         +reject(decision)
         +select(decision, keepId)
+        +recover()
     }
     class RequirementAnalysisService {
         <<Model>>
@@ -137,7 +143,8 @@ classDiagram
     }
     class Requirement {
         <<Model>>
-        id
+        storyId
+        title
         who
         what
         why
@@ -154,6 +161,8 @@ classDiagram
     RequirementController *-- ChatCollector
     RequirementController *-- AnalysisRunner
     RequirementController *-- ApprovalProcessor
+    RequirementController ..> RequirementAnalysisService : 부품을 통해 사용
+    RequirementController ..> RequirementDocumentRepository : 부품을 통해 사용
     AnalysisRunner --> RequirementAnalysisService
     AnalysisRunner --> RequirementDocumentRepository
     ApprovalProcessor --> RequirementDocumentRepository
@@ -177,6 +186,9 @@ classDiagram
 - 분기는 alt. 결정이 들어가는 흐름은 바깥 alt(충돌 있음/없음, 대상 있음/없음) 안에 안쪽 alt(승인/거절, 기존/새 요구사항 선택)를 둔다.
 - 활성 막대는 실행 중인 구간만. 사용자 승인을 기다리는 동안에는 시스템 활성 막대를 그리지 않고, 무응답은 "승인 전에는 문서가 바뀌지 않는다" 주석으로 표시한다.
 - loop/par는 쓰지 않는다. 반복 수집과 시작 조건은 주석으로 줄인다. 객체 소멸(X)은 없다.
+- `controller`는 RequirementController와 그 부품(ChatCollector·AnalysisRunner·ApprovalProcessor)을 한 라이프라인으로 그린다. 부품 안의 호출은 그리지 않는다.
+- 기본값이 있는 인자는 생략할 수 있다(`startAnalysis(sourceId)`는 correction 없음).
+- 분석 서비스가 부르는 LLM 호출(`complete`)은 `llmClient:LlmClient` 라이프라인으로 그린다.
 - 한 그림은 후보 하나의 처리만 그린다. 각 UC의 "생략"에 적은 흐름(보완 질문, 실패·복구 등)은 그리지 않고 flow.md·spec.md에서 다룬다.
 
 ### UC-01 요구사항 추가
@@ -195,18 +207,23 @@ sequenceDiagram
     participant bot as slackBot:SlackBot
     participant ctl as controller:RequirementController
     participant svc as analysisService:RequirementAnalysisService
+    participant llm as llmClient:LlmClient
     participant repo as repository:RequirementDocumentRepository
 
     user->>+bot: sendChat(channelId, content)
     bot->>+ctl: collectChat(channelId, content)
     deactivate bot
     Note over ctl: 시작조건: 분석요청(@FastReqs 분석해줘) 또는 종료 키워드
-    ctl->>ctl: startAnalysis(channelId, trigger)
+    ctl->>ctl: startAnalysis(sourceId)
     ctl->>+repo: findRequirements(channelId)
     repo-->>-ctl: 기존 요구사항
     ctl->>+svc: extractRequirements(newChat)
+    svc->>+llm: complete(systemPrompt, content, schema)
+    llm-->>-svc: 후보 JSON
     svc-->>-ctl: 요구사항 후보
     ctl->>+svc: checkConflicts(existing, candidate)
+    svc->>+llm: complete(systemPrompt, content, schema)
+    llm-->>-svc: 충돌 JSON
     svc-->>-ctl: 충돌 결과
     alt 충돌 있음
         ctl->>+bot: askConflictChoice(candidate)
@@ -260,16 +277,19 @@ sequenceDiagram
     participant bot as slackBot:SlackBot
     participant ctl as controller:RequirementController
     participant svc as analysisService:RequirementAnalysisService
+    participant llm as llmClient:LlmClient
     participant repo as repository:RequirementDocumentRepository
 
     dev->>+bot: sendChat(channelId, content)
     bot->>+ctl: collectChat(channelId, content)
     deactivate bot
     Note over ctl: 시작조건: 분석요청 또는 종료 키워드
-    ctl->>ctl: startAnalysis(channelId, trigger)
+    ctl->>ctl: startAnalysis(sourceId)
     ctl->>+repo: findRequirements(channelId)
     repo-->>-ctl: 기존 요구사항
     ctl->>+svc: extractRequirements(newChat)
+    svc->>+llm: complete(systemPrompt, content, schema)
+    llm-->>-svc: 후보 JSON
     svc-->>-ctl: 제외 후보(action=delete)
     ctl->>+repo: exists(channelId, requirementId)
     repo-->>-ctl: 존재 여부
