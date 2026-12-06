@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from fastreqs import documents as doc
-from fastreqs.__main__ import reset_demo
+from fastreqs.__main__ import DEMO_MARKER, reset_demo
 from fastreqs.analysis_service import RequirementAnalysisService
 from fastreqs.approval_processor import REJECTED_MESSAGE
 from fastreqs.config import Config
@@ -169,6 +169,7 @@ class ResetDemoTest(unittest.TestCase):
         shutil.copytree(FIXTURE, root / 'docs')
         (root / 'docs' / doc.USER_STORIES).write_text('# 바뀐 문서\n',
                                                       encoding='utf-8')
+        (root / 'docs' / DEMO_MARKER).write_text('demo', encoding='utf-8')
         store = StateStore(root / 'state')
         store.bind('T1', 'C1', root / 'docs')
         with store.transaction():
@@ -184,6 +185,24 @@ class ResetDemoTest(unittest.TestCase):
         self.assertEqual([], store.find_all('reserved'))
         self.assertEqual(1, len(store.find_all('binding')))
         self.assertEqual(1, len(store.find_all('transcript')))
+
+
+class ResetDemoGuardTest(unittest.TestCase):
+    """reset-demo는 데모 표시가 없는 폴더(실제 팀 문서)를 건드리지 않는다."""
+
+    def test_unmarked_folder_is_refused(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        shutil.copytree(FIXTURE, root / 'docs')
+        real = root / 'docs' / doc.USER_STORIES
+        real.write_text('# 팀 실제 문서\n', encoding='utf-8')
+        store = StateStore(root / 'state')
+        store.bind('T1', 'C1', root / 'docs')
+        store.close()
+        with self.assertRaisesRegex(ValueError, DEMO_MARKER):
+            reset_demo(None, SimpleNamespace(data_dir=root / 'state'))
+        self.assertEqual('# 팀 실제 문서\n', real.read_text(encoding='utf-8'))
 
 
 class ConfigTest(unittest.TestCase):
@@ -225,12 +244,35 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual({'candidates': []}, json.loads(raw))
         self.assertEqual('u', run.call_args.kwargs['input'])
         self.assertIn('--json-schema', run.call_args.args[0])
+        self.assertIn('--system-prompt-file', run.call_args.args[0])
 
     def test_gemini_rejects_m4a_with_hint(self):
         client = GeminiClient(self.make_config(provider='gemini',
                                                model='gemini-3.5-flash'))
         with self.assertRaisesRegex(RuntimeError, 'mp3'):
             client.transcribe('i', b'a', 'm4a')
+
+    def test_claude_cli_logged_out_reports_cli_failure(self):
+        client = ClaudeCliClient(self.make_config(provider='claude-cli',
+                                                  model='sonnet'))
+        finished = MagicMock(stdout=json.dumps({'is_error': True}),
+                             returncode=1)
+        with patch('fastreqs.llm_client.shutil.which',
+                   return_value='/bin/claude'), \
+                patch('fastreqs.llm_client.subprocess.run',
+                      return_value=finished):
+            with self.assertRaisesRegex(RuntimeError, '로그인'):
+                client.complete('s', 'u', {'type': 'object'})
+
+    def test_claude_cli_launch_error_is_runtime_error(self):
+        client = ClaudeCliClient(self.make_config(provider='claude-cli',
+                                                  model='sonnet'))
+        with patch('fastreqs.llm_client.shutil.which',
+                   return_value='/bin/claude'), \
+                patch('fastreqs.llm_client.subprocess.run',
+                      side_effect=PermissionError):
+            with self.assertRaisesRegex(RuntimeError, 'Claude CLI'):
+                client.complete('s', 'u', {'type': 'object'})
 
     def test_claude_cli_without_gemini_key_rejects_audio(self):
         client = ClaudeCliClient(self.make_config(provider='claude-cli',
@@ -437,6 +479,36 @@ class SlackBotTest(unittest.TestCase):
         button = options['blocks'][-1]['elements'][0]
         self.assertEqual(('retry', 'src'), (button['action_id'],
                                             button['value']))
+
+    def make_update(self, title):
+        documents = doc.read_documents(FIXTURE)
+        payload = make_candidate().model_dump()
+        payload['action'] = 'update'
+        payload['target_id'] = 'US-003'
+        payload['story']['title'] = title
+        return CandidateRecord(
+            id='c2', binding='T1/C1', source='T1/C1/channel', kind='story',
+            target='US-003', status=CandidateStatus.PENDING, payload=payload,
+            docs=documents, version=1,
+            plan=doc.build_patch(documents, payload, 'US-003'))
+
+    def test_update_card_shows_title_and_prd_change(self):
+        self.bot.propose_change('C1', self.make_update('Excel 내보내기'))
+        _, _, options = self.sent[0]
+        text = json.dumps(options['blocks'], ensure_ascii=False)
+        self.assertIn('~CSV 내보내기~ → *Excel 내보내기*', text)
+        self.assertIn('*prd.md*', text)
+
+    def test_update_conflict_card_says_update(self):
+        record = self.make_update('Excel 내보내기')
+        record.status = CandidateStatus.CONFLICTED
+        record.conflict = {'requirement_ids': ['US-001'], 'reason': '불가'}
+        self.bot.ask_conflict_choice('C1', record)
+        _, _, options = self.sent[0]
+        text = json.dumps(options['blocks'], ensure_ascii=False)
+        self.assertIn('수정안 채택', text)
+        self.assertIn('US-003 수정', text)
+        self.assertNotIn('추가', text.split('수정안 US-003')[1][:200])
 
     def test_conflict_choice_offers_both_sides(self):
         self.record.status = CandidateStatus.CONFLICTED

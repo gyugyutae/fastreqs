@@ -42,14 +42,31 @@ def parse_dialogue(text):
 
 
 def speak_line(text, voice, target):
-    """한 줄을 say로 읽어 WAV 파일로 저장한다."""
+    """한 줄을 say로 읽어 WAV 파일로 저장한다.
+
+    Args:
+        text: 읽을 대사.
+        voice: macOS say 목소리 이름.
+        target: 저장할 WAV 경로.
+
+    Returns:
+        None.
+    """
     subprocess.run(['say', '-v', voice, '-o', str(target),
                     '--file-format=WAVE', f'--data-format={SAMPLE_FORMAT}',
                     text], check=True)
 
 
 def join_wav(parts, target):
-    """WAV 조각을 무음을 끼워 한 파일로 잇는다."""
+    """WAV 조각을 무음을 끼워 한 파일로 잇는다.
+
+    Args:
+        parts: 이을 WAV 경로 목록.
+        target: 저장할 WAV 경로.
+
+    Returns:
+        None.
+    """
     silence = b'\0' * int(SAMPLE_RATE * PAUSE_SECONDS) * SAMPLE_BYTES
     with wave.open(str(target), 'wb') as output:
         output.setnchannels(1)

@@ -18,7 +18,9 @@ import base64
 import json
 import shutil
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 import httpx
 
@@ -38,6 +40,8 @@ GEMINI_AUDIO_FORMATS = ('mp3', 'wav')
 GEMINI_FORMAT_ERROR = ('Gemini 전사는 mp3·wav 파일만 받습니다. '
                        'mp3로 바꿔 다시 올려주세요.')
 CLAUDE_TIMEOUT_SECONDS = 180
+CLI_FAILED = ('Claude CLI 실행 실패. 봇 컴퓨터에서 claude 로그인·사용 한도를 '
+              '확인해주세요. 입력은 유지됩니다.')
 NO_CLAUDE = ('Claude Code CLI(claude)를 찾지 못했습니다. '
              '설치·로그인을 확인해주세요.')
 FORMAT_ERROR = '모델 결과 형식 검증 실패. 다시 분석해주세요.'
@@ -214,8 +218,18 @@ class ClaudeCliClient:
         """설정을 보관한다."""
         self.config = config
 
-    def _command(self, system_prompt, schema):
+    def _command(self, prompt_file, schema):
         """Claude -p 실행 인자를 만든다.
+
+        여러 줄 지시문은 Windows 명령줄(cmd.exe)에서 깨질 수 있으므로
+        파일(--system-prompt-file)로 넘긴다.
+
+        Args:
+            prompt_file: 시스템 지시문을 담은 임시 파일 경로.
+            schema: 응답 JSON 스키마.
+
+        Returns:
+            subprocess.run에 넘길 인자 목록.
 
         Raises:
             RuntimeError: claude 명령을 찾지 못한 경우.
@@ -225,7 +239,7 @@ class ClaudeCliClient:
             raise RuntimeError(NO_CLAUDE)
         return [executable, '-p', '--model', self.config.model,
                 '--output-format', 'json', '--json-schema', json.dumps(schema),
-                '--system-prompt', system_prompt, '--tools', '',
+                '--system-prompt-file', str(prompt_file), '--tools', '',
                 '--strict-mcp-config', '--setting-sources', '',
                 '--no-session-persistence', '--effort', 'low']
 
@@ -241,28 +255,53 @@ class ClaudeCliClient:
             모델이 만든 JSON 문자열.
 
         Raises:
-            RuntimeError: CLI가 없거나, 실행·형식이 두 번 모두 실패한 경우.
+            RuntimeError: CLI가 없거나 실행·로그인에 실패했거나(CLI_FAILED),
+                결과 형식이 두 번 모두 틀린 경우(FORMAT_ERROR).
         """
-        command = self._command(system_prompt, schema)
-        for attempt in range(MAX_ATTEMPTS):
-            try:
-                finished = subprocess.run(
-                    command, input=user_content, capture_output=True,
-                    text=True, encoding='utf-8',
-                    timeout=CLAUDE_TIMEOUT_SECONDS, check=False)
-                output = json.loads(finished.stdout)
-                if not output.get('is_error') and output.get(
-                        'structured_output') is not None:
-                    return json.dumps(output['structured_output'],
-                                      ensure_ascii=False)
-            except (subprocess.TimeoutExpired, ValueError):
-                pass
-            if attempt == MAX_ATTEMPTS - 1:
-                raise RuntimeError(FORMAT_ERROR)
-        raise RuntimeError(FORMAT_ERROR)
+        with tempfile.TemporaryDirectory() as folder:
+            prompt_file = Path(folder) / 'system-prompt.txt'
+            prompt_file.write_text(system_prompt, encoding='utf-8')
+            command = self._command(prompt_file, schema)
+            error = FORMAT_ERROR
+            for _ in range(MAX_ATTEMPTS):
+                result, error = self._run_once(command, user_content)
+                if result is not None:
+                    return result
+        raise RuntimeError(error)
+
+    @staticmethod
+    def _run_once(command, user_content):
+        """CLI를 한 번 실행해 (JSON 문자열 또는 None, 실패 문구)를 돌려준다."""
+        try:
+            finished = subprocess.run(
+                command, input=user_content, capture_output=True,
+                text=True, encoding='utf-8',
+                timeout=CLAUDE_TIMEOUT_SECONDS, check=False)
+        except subprocess.TimeoutExpired:
+            return None, CONNECTION_ERROR
+        except OSError:
+            return None, CLI_FAILED
+        try:
+            output = json.loads(finished.stdout)
+        except ValueError:
+            return None, CLI_FAILED if finished.returncode else FORMAT_ERROR
+        if not isinstance(output, dict) or output.get('is_error'):
+            return None, CLI_FAILED
+        if output.get('structured_output') is None:
+            return None, FORMAT_ERROR
+        return json.dumps(output['structured_output'],
+                          ensure_ascii=False), None
 
     def transcribe(self, instruction, audio, audio_format):
         """음성 전사를 GeminiClient에 맡긴다.
+
+        Args:
+            instruction: 전사 지시문.
+            audio: 음성 파일 바이트.
+            audio_format: 파일 형식(mp3, wav).
+
+        Returns:
+            Gemini가 옮긴 텍스트.
 
         Raises:
             RuntimeError: Gemini 키·전사 모델이 없거나 호출이 실패한 경우.

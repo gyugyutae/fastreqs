@@ -8,6 +8,7 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from dotenv import load_dotenv
 
@@ -23,15 +24,45 @@ PROVIDER_CLAUDE_CLI = 'claude-cli'
 DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash'
 DEFAULT_CLAUDE_MODEL = 'sonnet'
 DEFAULT_CLI_AUDIO_MODEL = 'gemini-3.1-flash-lite'
-# 제공자별 (키 변수, 모델 변수, 오디오 모델 변수) 이름.
-PROVIDER_ENV = {
-    PROVIDER_OPENROUTER: ('OPENROUTER_API_KEY', 'OPENROUTER_MODEL',
-                          'OPENROUTER_AUDIO_MODEL'),
-    PROVIDER_GEMINI: ('GEMINI_API_KEY', 'GEMINI_MODEL', 'GEMINI_AUDIO_MODEL'),
+USE_MODEL = None  # 오디오 기본값으로 쓰면 판단 모델로 전사한다.
+
+
+class ProviderSettings(NamedTuple):
+    """제공자 하나의 환경 변수 이름과 기본값."""
+
+    key_env: str
+    model_env: str
+    audio_env: str
+    default_model: str
+    default_audio: str | None
+    needs_key: bool
+
+
+# 제공자별 설정. 새 제공자는 여기에 한 줄을 더한다.
+PROVIDERS = {
+    PROVIDER_OPENROUTER: ProviderSettings(
+        'OPENROUTER_API_KEY', 'OPENROUTER_MODEL', 'OPENROUTER_AUDIO_MODEL',
+        DEFAULT_MODEL, '', True),
+    PROVIDER_GEMINI: ProviderSettings(
+        'GEMINI_API_KEY', 'GEMINI_MODEL', 'GEMINI_AUDIO_MODEL',
+        DEFAULT_GEMINI_MODEL, USE_MODEL, True),
     # 판단은 로그인된 Claude Code CLI, 음성 전사는 Gemini 키(선택).
-    PROVIDER_CLAUDE_CLI: ('GEMINI_API_KEY', 'CLAUDE_MODEL',
-                          'GEMINI_AUDIO_MODEL'),
+    PROVIDER_CLAUDE_CLI: ProviderSettings(
+        'GEMINI_API_KEY', 'CLAUDE_MODEL', 'GEMINI_AUDIO_MODEL',
+        DEFAULT_CLAUDE_MODEL, DEFAULT_CLI_AUDIO_MODEL, False),
 }
+
+
+def provider_settings(provider):
+    """제공자 설정을 돌려준다. 모르는 이름이면 OpenRouter 설정.
+
+    Args:
+        provider: LLM_PROVIDER 값.
+
+    Returns:
+        ProviderSettings.
+    """
+    return PROVIDERS.get(provider, PROVIDERS[PROVIDER_OPENROUTER])
 
 
 def _split_csv(raw_value):
@@ -74,25 +105,18 @@ class Config:
             data_dir = ROOT / data_dir
         endings = os.getenv('END_KEYWORDS', DEFAULT_END_KEYWORDS)
         provider = os.getenv('LLM_PROVIDER', PROVIDER_OPENROUTER).lower()
-        key_name, model_name, audio_name = PROVIDER_ENV.get(
-            provider, PROVIDER_ENV[PROVIDER_OPENROUTER])
-        if provider == PROVIDER_GEMINI:
-            model = os.getenv(model_name, DEFAULT_GEMINI_MODEL)
-            audio_default = model
-        elif provider == PROVIDER_CLAUDE_CLI:
-            model = os.getenv(model_name, DEFAULT_CLAUDE_MODEL)
-            audio_default = DEFAULT_CLI_AUDIO_MODEL
-        else:
-            model = os.getenv(model_name, DEFAULT_MODEL)
-            audio_default = ''
+        settings = provider_settings(provider)
+        model = os.getenv(settings.model_env, settings.default_model)
+        audio_default = (model if settings.default_audio is USE_MODEL
+                         else settings.default_audio)
         return cls(
             data_dir=data_dir,
             bot_token=os.getenv('SLACK_BOT_TOKEN', ''),
             app_token=os.getenv('SLACK_APP_TOKEN', ''),
             provider=provider,
-            api_key=os.getenv(key_name, ''),
+            api_key=os.getenv(settings.key_env, ''),
             model=model,
-            audio_model=os.getenv(audio_name) or audio_default,
+            audio_model=os.getenv(settings.audio_env) or audio_default,
             endings=tuple(_split_csv(endings)),
             channels=frozenset(_split_csv(os.getenv('SLACK_CHANNEL_IDS', ''))),
         )
@@ -104,20 +128,20 @@ class Config:
             ValueError: 제공자가 잘못됐거나, OpenRouter인데 무료 모델이
                 아니거나, 필수 값이 비어 있는 경우.
         """
-        if self.provider not in PROVIDER_ENV:
+        if self.provider not in PROVIDERS:
             raise ValueError('LLM_PROVIDER는 openrouter, gemini, '
                              'claude-cli 중 하나입니다.')
         if (self.provider == PROVIDER_OPENROUTER
                 and not self.model.endswith(FREE_MODEL_SUFFIX)):
             raise ValueError('이번 MVP는 :free 모델만 사용합니다.')
-        key_name, model_name, _ = PROVIDER_ENV[self.provider]
+        settings = PROVIDERS[self.provider]
         required = [
             ('SLACK_BOT_TOKEN', self.bot_token),
             ('SLACK_APP_TOKEN', self.app_token),
-            (model_name, self.model),
+            (settings.model_env, self.model),
         ]
-        if self.provider != PROVIDER_CLAUDE_CLI:
-            required.insert(2, (key_name, self.api_key))
+        if settings.needs_key:
+            required.insert(2, (settings.key_env, self.api_key))
         missing = [name for name, value in required if not value]
         if missing:
             raise ValueError('설정이 필요합니다: ' + ', '.join(missing))

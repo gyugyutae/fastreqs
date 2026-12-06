@@ -3,9 +3,10 @@
 # 봇 로그는 data/bot.log. 사용: zsh scripts/demo-reset.sh
 cd "${0:A:h}/.." || exit 1
 PY=.venv/bin/python
-pkill -f "fastreqs run" && sleep 1
-mkdir -p data && cp data/mvp.db "data/mvp.db.bak-$(date +%Y%m%d-%H%M%S)" 2>/dev/null
-$PY -m fastreqs reset-demo || exit 1
+pkill -f "fastreqs run"
+# 봇이 잠금을 놓을 때까지 reset-demo를 다시 시도한다(실행 중이면 거절된다).
+for i in {1..15}; do $PY -m fastreqs reset-demo && break; sleep 1; done
+[ $i -eq 15 ] && { echo "초기화 실패: 봇이 아직 실행 중입니다."; exit 1; }
 CERT=$($PY -c 'import certifi; print(certifi.where())' 2>/dev/null)
 [ -n "$CERT" ] && export SSL_CERT_FILE="$CERT"
 nohup $PY -m fastreqs run > data/bot.log 2>&1 &

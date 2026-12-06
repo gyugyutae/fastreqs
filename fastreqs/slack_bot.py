@@ -27,6 +27,7 @@ import httpx
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
+from . import conflict_blocks as conflict_kit
 from . import documents as doc
 from . import slack_blocks as kit
 from .analysis_service import RequirementAnalysisService
@@ -174,7 +175,7 @@ class SlackBot:
         Returns:
             게시한 메시지 ts.
         """
-        sides = kit.conflict_sides(candidate)
+        sides = conflict_kit.conflict_sides(candidate)
         same, differences = kit.compare_stories(
             [story for _, _, story, _ in sides])
         reason = candidate.conflict['reason']
@@ -191,7 +192,7 @@ class SlackBot:
                 f'select_{index}')
             blocks += kit.option_blocks(
                 side_id, f'*{OPTION_NUMBERS[index]} {name}*\n{difference}',
-                kit.conflict_outcome(candidate, side_id),
+                conflict_kit.conflict_outcome(candidate, side_id),
                 kit.button(action_id, value + side_id, button_label))
             story_id = candidate.target if side_id == KEEP_NEW else side_id
             plain.append(doc.render_story(story_id, story).strip())
@@ -244,6 +245,11 @@ class SlackBot:
         before = kit.document_story(candidate, candidate.target)
         story = candidate.payload.get('story') or {}
         body = kit.STORY_BODIES[action](candidate.target, story, before)
+        if action == 'update' and doc.PRD in candidate.plan:
+            # PRD 표 행(기능 이름 등)도 함께 바뀌므로 바뀐 줄을 보인다.
+            prd_diff = doc.render_diff(candidate.docs,
+                                       {doc.PRD: candidate.plan[doc.PRD]})
+            body += f'\n\n*{doc.PRD}*\n' + kit.changed_lines(prd_diff)
         lead = kit.STORY_LEADS[action].format(files=files)
         return STORY_TITLES[action], STORY_SCOPE, lead, body
 

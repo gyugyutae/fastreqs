@@ -10,7 +10,7 @@ Windows 노트북에서 실행하는 승인 기반 Slack 요구사항 관리 데
 2. Slack 앱을 `slack-manifest.json`으로 생성. Socket Mode 활성화, App-Level Token의 `connections:write` 권한으로 **xapp** 토큰 생성.
 3. 워크스페이스에 설치하고 OAuth의 **xoxb** Bot Token 확보. 대상 채널에서 `/invite @FastReqs`.
 4. `demo.cmd` 실행: 새 `demo-documents` 폴더에 네 초기 Markdown 문서 복사. 이미 내용 있는 폴더는 덮어쓰지 않음.
-5. `configure.cmd` 실행: 없는 Slack 키와 LLM 키(OpenRouter, 또는 `LLM_PROVIDER=gemini`이면 Gemini. `claude-cli`이면 키 없이 그 컴퓨터의 로그인된 `claude` CLI를 쓴다)를 숨김 입력하고, 채널 링크/ID와 **노트북의 demo-documents 절대 경로** 입력. 설정은 `.env`, 연결/작업은 `data/mvp.db` 저장.
+5. `configure.cmd` 실행: 없는 Slack 키와 LLM 키(OpenRouter, 또는 `LLM_PROVIDER=gemini`이면 Gemini. `claude-cli`이면 키 없이 그 컴퓨터의 로그인된 `claude` CLI를 쓴다. claude-cli는 macOS에서만 확인했고 Windows는 미검증)를 숨김 입력하고, 채널 링크/ID와 **노트북의 demo-documents 절대 경로** 입력. 설정은 `.env`, 연결/작업은 `data/mvp.db` 저장.
 6. `start.cmd` 실행. 실행 중인 노트북과 인터넷 연결이 필요. Ctrl+C 종료.
 
 같은 봇은 한 컴퓨터에서만 실행한다. 데스크톱 프로세스 종료 후 노트북에서 실행한다. `.env`/`data`는 공유하지 않는다. 이전 초안의 fastreqs.db는 사용하지 않고 새 mvp.db를 사용한다.
@@ -42,7 +42,7 @@ Windows 노트북에서 실행하는 승인 기반 Slack 요구사항 관리 데
 .venv\Scripts\python.exe -m fastreqs replay
 ```
 
-시연을 같은 대본으로 다시 하려면 봇을 멈추고 `python -m fastreqs reset-demo`를 실행한다. 연결된 문서 폴더를 `demo-fixtures/team-search` 초기본(US-001~003)으로 덮어쓰고, 채널 연결과 음성 전사 캐시만 남긴 채 작업 상태(후보·대화·예약 ID)를 비운다. 그래서 다시 US-004부터 시작한다. 맥에서는 `scripts/demo-reset.sh`가 봇 정지 → 초기화 → 봇 재시작을 한 번에 한다.
+시연을 같은 대본으로 다시 하려면 봇을 멈추고 `python -m fastreqs reset-demo`를 실행한다. `init-demo`로 만든 폴더(표시 파일 `.fastreqs-demo`가 있는 폴더)만 초기화하고, 덮어쓰기 전 문서는 `data/reset-backups/`에 백업한다. 봇이 실행 중이면 거절한다. 연결된 문서 폴더를 `demo-fixtures/team-search` 초기본(US-001~003)으로 덮어쓰고, 채널 연결과 음성 전사 캐시만 남긴 채 작업 상태(후보·대화·예약 ID)를 비운다. 그래서 다시 US-004부터 시작한다. 맥에서는 `scripts/demo-reset.sh`가 봇 정지 → 초기화 → 봇 재시작을 한 번에 한다.
 
 `doctor`는 키 존재/파일만 검사하며 모델을 호출하지 않는다. `replay.cmd`는 **미리 정한 모델 응답을 쓰는 오프라인 모의 데모**다. Slack/무료 모델 실증이 아니다. 임시 파일만 사용한다.
 

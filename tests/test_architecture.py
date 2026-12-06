@@ -39,6 +39,8 @@ DESIGN_TO_CODE = {
     'RequirementAnalysisService': ('analysis_service',
                                    'RequirementAnalysisService'),
     'LlmClient': ('llm_client', 'OpenRouterClient'),
+    'GeminiClient': ('llm_client', 'GeminiClient'),
+    'ClaudeCliClient': ('llm_client', 'ClaudeCliClient'),
     'RequirementDocumentRepository': ('document_repository',
                                       'RequirementDocumentRepository'),
     'RequirementDocument': ('documents', None),
