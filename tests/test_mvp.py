@@ -508,6 +508,16 @@ class ConflictFlowTest(FlowTestBase):
         self.assertIn('US-001', stories)
         self.assertNotIn('US-003', stories)
 
+    def test_full_scan_runs_once_for_message_and_mention_events(self):
+        controller = self.make_controller()
+        event = {'channel': 'C1', 'user': 'U1', 'ts': '7',
+                 'text': '<@BOT> 충돌 확인'}
+        controller.collect_chat('T1', dict(event))
+        controller.collect_chat('T1', dict(event))
+        replies = [sent for sent in self.sent
+                   if sent[1] == '요구사항 충돌이 없습니다.']
+        self.assertEqual(1, len(replies))
+
     def test_full_scan_without_conflict(self):
         controller = self.make_controller()
         controller.check_all_conflicts(BINDING)

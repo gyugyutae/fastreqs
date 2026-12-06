@@ -119,6 +119,19 @@ class ChatCollector:
         """봇 멘션과 키워드가 함께 있는 명시 요청인지 돌려준다."""
         return f'<@{self.context.settings.bot_id}>' in text and keyword in text
 
+    def _first_command(self, binding_id, ts):
+        """같은 명령 메시지를 처음 받았는지 기록하고 돌려준다.
+
+        Slack은 봇 멘션 하나를 message와 app_mention 두 이벤트로 보내므로
+        메시지 ts로 한 번만 처리한다.
+        """
+        command_id = binding_id + ':' + ts
+        with self.store.transaction():
+            if self.store.find_all('command', id=command_id):
+                return False
+            self.store.put('command', {'id': command_id})
+        return True
+
     def collect(self, workspace_id, event, download=None):
         """Slack 메시지 하나를 처리한다.
 
@@ -139,7 +152,8 @@ class ChatCollector:
         text = event.get('text', '')
         if (not event.get('thread_ts')
                 and self._mentions_bot_with(text, CONFLICT_KEYWORD)):
-            self.check_all_conflicts(binding_id)
+            if self._first_command(binding_id, event['ts']):
+                self.check_all_conflicts(binding_id)
             return
         related, thread, file_source = self._find_thread_context(
             binding_id, event.get('thread_ts'), text)
