@@ -42,6 +42,8 @@ Windows 노트북에서 실행하는 승인 기반 Slack 요구사항 관리 데
 .venv\Scripts\python.exe -m fastreqs replay
 ```
 
+시연을 같은 대본으로 다시 하려면 봇을 멈추고 `python -m fastreqs reset-demo`를 실행한다. 연결된 문서 폴더를 `demo-fixtures/team-search` 초기본(US-001~003)으로 덮어쓰고, 채널 연결과 음성 전사 캐시만 남긴 채 작업 상태(후보·대화·예약 ID)를 비운다. 그래서 다시 US-004부터 시작한다. 맥에서는 `scripts/demo-reset.sh`가 봇 정지 → 초기화 → 봇 재시작을 한 번에 한다.
+
 `doctor`는 키 존재/파일만 검사하며 모델을 호출하지 않는다. `replay.cmd`는 **미리 정한 모델 응답을 쓰는 오프라인 모의 데모**다. Slack/무료 모델 실증이 아니다. 임시 파일만 사용한다.
 
 ## 문서와 복구

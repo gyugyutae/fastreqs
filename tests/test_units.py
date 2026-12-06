@@ -5,9 +5,11 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from fastreqs import documents as doc
+from fastreqs.__main__ import reset_demo
 from fastreqs.analysis_service import RequirementAnalysisService
 from fastreqs.approval_processor import REJECTED_MESSAGE
 from fastreqs.config import Config
@@ -155,6 +157,33 @@ class StateStoreTest(unittest.TestCase):
             self.store.put('candidate', {'id': 'x', 'kind': 'spec'})
         self.assertEqual(1, len(self.store.find_all('candidate',
                                                     kind='spec')))
+
+
+class ResetDemoTest(unittest.TestCase):
+    """reset-demo: 문서는 초기본으로, 상태는 연결·전사 캐시만 남긴다."""
+
+    def test_reset_restores_documents_and_keeps_binding(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        shutil.copytree(FIXTURE, root / 'docs')
+        (root / 'docs' / doc.USER_STORIES).write_text('# 바뀐 문서\n',
+                                                      encoding='utf-8')
+        store = StateStore(root / 'state')
+        store.bind('T1', 'C1', root / 'docs')
+        with store.transaction():
+            store.put('reserved', {'id': 'x', 'value': 'US-004'})
+            store.put('transcript', {'id': 'h', 'text': '회의록'})
+        store.close()
+        reset_demo(None, SimpleNamespace(data_dir=root / 'state'))
+        store = StateStore(root / 'state')
+        self.addCleanup(store.close)
+        self.assertEqual((FIXTURE / doc.USER_STORIES).read_text(
+            encoding='utf-8'), (root / 'docs' / doc.USER_STORIES).read_text(
+            encoding='utf-8'))
+        self.assertEqual([], store.find_all('reserved'))
+        self.assertEqual(1, len(store.find_all('binding')))
+        self.assertEqual(1, len(store.find_all('transcript')))
 
 
 class ConfigTest(unittest.TestCase):

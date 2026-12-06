@@ -454,7 +454,7 @@ sequenceDiagram
 
 - UC-01·UC-02를 «extend»하는 입력 경로다(7절). 회의록에서도 추가·수정·제외 후보가 모두 나온다.
 - 업로드만으로 분석하지 않는다. 회의록을 새 입력 경로(업로드 메시지의 스레드)로 저장하고, 그 스레드의 분석 요청으로 UC-01·UC-02의 `startAnalysis`부터 이어진다.
-- 음성 파일(.mp3·.m4a·.wav, 25 MB 이하)은 분석 서비스가 전사해 Markdown 회의록으로 바꾸고 미리보기를 스레드에 올린다. .md는 UTF-8·1 MB 이하 검사만 한다(FR-ADR-007, spec.md FR-US-003).
+- 음성 파일(.mp3·.m4a·.wav, 25 MB 이하)은 분석 서비스가 전사해 Markdown 회의록으로 바꾸고 미리보기를 스레드에 올린다. 같은 파일(내용 해시)은 StateStore에 둔 전사 결과를 다시 쓴다. .md는 UTF-8·1 MB 이하 검사만 한다(FR-ADR-007, spec.md FR-US-003).
 - 생략: 같은 회의록을 다시 올리면 기존 스레드를 안내하고 새 경로를 만들지 않는다.
 - 코드: `chat_collector.py`의 `_save_meeting_file`(저장·실패 안내), `_read_upload`(형식 판별·전사), `_announce_source`(미리보기·저장 안내).
 

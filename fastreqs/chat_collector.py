@@ -9,7 +9,7 @@ import hashlib
 
 from . import documents as doc
 from .records import CandidateStatus
-from .store import binding_key
+from .store import TRANSCRIPT_KIND, binding_key
 
 MEETING_FILE_SUFFIX = '.md'
 MAX_MEETING_FILE_BYTES = 1_000_000
@@ -174,15 +174,20 @@ class ChatCollector:
         if audio_format is None:
             return read_meeting_file(files, download), None
         audio = read_audio_file(files[0], download)
-        # shortcut: 같은 음성을 다시 올려도 전사는 한 번 더 한다. 비용이 문제면
-        # 전사 전에 해시로 기존 경로를 찾는다.
+        digest = hashlib.sha256(audio).hexdigest()
+        # 같은 음성 파일은 전사 결과를 다시 쓴다(무료 등급 호출 한도 절약).
+        cached = self.store.find_all(TRANSCRIPT_KIND, id=digest)
+        if cached:
+            return cached[0]['text'], digest
         try:
             content = self.context.analyzer.transcribe_meeting(audio,
                                                                audio_format)
         except RuntimeError as error:
             # 전사 오류 문구만 사용자에게 보인다(다른 RuntimeError는 숨김).
             raise ValueError(str(error)) from None
-        return content, hashlib.sha256(audio).hexdigest()
+        with self.store.transaction():
+            self.store.put(TRANSCRIPT_KIND, {'id': digest, 'text': content})
+        return content, digest
 
     def _save_meeting_file(self, binding_id, channel_id, event, download):
         """업로드된 회의록(.md 또는 음성)을 새 입력 경로로 저장한다."""

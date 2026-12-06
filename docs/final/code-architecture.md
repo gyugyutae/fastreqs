@@ -18,7 +18,7 @@
 | RequirementDocument «Model» | documents.py | Markdown 파싱·참조 검사·부분 패치·충돌 해소 패치·미리보기·해시 |
 | Candidate / Requirement / Conflict | records.py, models.py | 후보 레코드·상태(CandidateStatus), 결정 요청(Decision), LLM 출력 스키마(Candidate, Story, Conflict) |
 | (영속성) | store.py | SQLite records 테이블 트랜잭션, ID 예약, 대화 이벤트 순번 |
-| (설정·실행) | config.py, runtime.py, \_\_main\_\_.py, replay.py | 환경설정, 단일 프로세스 잠금, CLI 명령, 오프라인 모의 데모 |
+| (설정·실행) | config.py, runtime.py, \_\_main\_\_.py, replay.py | 환경설정, 단일 프로세스 잠금, CLI 명령(시연 초기화 reset-demo 포함), 오프라인 모의 데모 |
 
 의존 방향: slack_bot → controller → (chat_collector, analysis_runner, approval_processor) → (analysis_service, document_repository, store) → (llm_client, documents, models, records). 컨트롤러는 화면과 분석 서비스를 `ports.py`의 Protocol로만 안다. 구체 클래스는 `slack_bot.build_controller()`에서 조립한다.
 네트워크 호출(LLM) 중에는 DB 트랜잭션이나 채널 잠금을 잡지 않는다. 충돌 검사도 트랜잭션 밖에서 한다. 채널별 반영 잠금은 관련 파일 읽기·버전 검증·저장을 묶는다.

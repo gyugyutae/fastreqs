@@ -24,7 +24,7 @@ from .config import (
 )
 from .documents import read_documents
 from .records import CandidateStatus
-from .store import StateStore
+from .store import TRANSCRIPT_KIND, StateStore
 
 MIN_PYTHON = (3, 10)
 DEMO_FIXTURE = ROOT / 'demo-fixtures' / 'team-search'
@@ -41,6 +41,7 @@ def _build_parser():
         commands.add_parser(name)
     init_demo = commands.add_parser('init-demo')
     init_demo.add_argument('--folder', default='demo-documents')
+    commands.add_parser('reset-demo')
     return parser
 
 
@@ -51,6 +52,27 @@ def init_demo(args, config):
         raise ValueError('빈 새 폴더만 사용할 수 있습니다. 덮어쓰지 않습니다.')
     shutil.copytree(DEMO_FIXTURE, folder, dirs_exist_ok=True)
     print('데모 문서 준비:', folder)
+
+
+def reset_demo(args, config):
+    """연결된 데모 폴더를 초기 문서로 되돌리고 작업 상태를 비운다.
+
+    봇을 멈춘 뒤 실행한다. 채널 연결과 음성 전사 캐시만 남기므로
+    같은 대본으로 다시 시연하면 같은 ID(US-004 등)부터 시작한다.
+
+    Raises:
+        ValueError: 채널 연결이 정확히 하나가 아닌 경우.
+    """
+    store = StateStore(config.data_dir)
+    bindings = store.find_all('binding')
+    if len(bindings) != 1:
+        raise ValueError('채널 연결이 하나일 때만 초기화합니다. '
+                         'python -m fastreqs status로 확인해주세요.')
+    folder = Path(bindings[0]['folder'])
+    for fixture in DEMO_FIXTURE.iterdir():
+        shutil.copyfile(fixture, folder / fixture.name)
+    store.clear_except(('binding', TRANSCRIPT_KIND))
+    print('데모 초기화 완료:', folder, '(채널 연결·전사 캐시 유지)')
 
 
 def _ask_missing_secrets(config):
@@ -150,6 +172,7 @@ def run_bot(args, config):
 
 COMMANDS = {
     'init-demo': init_demo,
+    'reset-demo': reset_demo,
     'configure': configure,
     'doctor': doctor,
     'status': status,

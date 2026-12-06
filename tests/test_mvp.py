@@ -262,6 +262,22 @@ class RequirementFlowTest(FlowTestBase):
         self.assertIn('월간 보고서가 필요합니다',
                       str(controller.analyzer.calls))
 
+    def test_same_audio_reuses_cached_transcript(self):
+        controller = self.make_controller()
+        fake = FakeTranscriber(['월간 보고서가 필요합니다'])
+        controller.analyzer.llm_client = fake
+        upload = {'channel': 'C1', 'user': 'U1', 'ts': '2',
+                  'subtype': 'file_share',
+                  'files': [{'id': 'F1', 'name': 'a.mp3', 'size': 9}]}
+        controller.collect_chat('T1', upload, lambda _: b'audio')
+        self.store.clear_except(('binding', 'transcript'))
+        controller.collect_chat('T1', {**upload, 'ts': '3'},
+                                lambda _: b'audio')
+        self.assertEqual(['mp3'], fake.formats)
+        sources = [source for source in self.store.find_all('source')
+                   if source['content']]
+        self.assertIn('월간 보고서가 필요합니다', sources[0]['content'])
+
     def test_audio_transcription_failure_creates_no_source(self):
         controller = self.make_controller()
         controller.analyzer.llm_client = FakeTranscriber([''])
