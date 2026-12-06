@@ -35,7 +35,7 @@ from .chat_collector import MAX_AUDIO_FILE_BYTES
 from .controller import ControllerSettings, RequirementController
 from .document_repository import RequirementDocumentRepository
 from .llm_client import OpenRouterClient
-from .records import KEEP_NEW, KIND_CONFLICT, CandidateStatus, Decision
+from .records import KEEP_NEW, CandidateStatus, Decision
 from .store import StateStore, binding_key
 
 MESSAGE_TEXT_LIMIT = 3500
@@ -55,48 +55,14 @@ STORY_TITLES = {'add': '➕ 요구사항 추가', 'update': '✏️ 요구사항
 TECH_TITLE = '📄 기술 문서 변경 · {kind} · {target}'
 STORY_SCOPE = 'Story/PRD 공동 승인'
 TECH_SCOPE = '기술 문서 별도 승인'
-DELETE_NOTICE = '_승인하면 이 요구사항이 문서에서 빠집니다._'
-EVIDENCE_LIMIT = 150
 QUESTION_TITLE = '❓ 정보 보완 요청'
 QUESTION_GUIDE = '이 스레드에 누구나 답할 수 있습니다.'
 CONFLICT_TITLE = '⚔️ 요구사항 충돌 · 하나만 남깁니다'
-CONFLICT_GUIDE = '고른 쪽만 문서에 남고, 나머지는 제외됩니다.'
-EXISTING_LABEL = '*기존 요구사항*\n'
-NEW_LABEL = '*새 요구사항*\n'
+CONFLICT_REASON = '*무엇이 부딪히나요?*  '
+SAME_LABEL = '*두 요구사항이 같은 부분*  '
+OPTION_NUMBERS = '①②③④⑤⑥⑦⑧⑨'
 SELECT_VALUE_PARTS = 3
 
-
-def _added_body(story_id, story, _):
-    """추가 후보: 새 Story를 그대로 보인다."""
-    return kit.story_text(story_id, story)
-
-
-def _updated_body(story_id, story, before):
-    """수정 후보: 바뀐 항목을 "~이전~ → 이후"로 보인다."""
-    return kit.story_change_text(story_id, before, story)
-
-
-def _deleted_body(story_id, _, before):
-    """제외 후보: 문서에서 빠질 Story를 취소선으로 보인다."""
-    return kit.strike(kit.story_text(story_id, before)) + '\n' + DELETE_NOTICE
-
-
-STORY_BODIES = {'add': _added_body, 'update': _updated_body,
-                'delete': _deleted_body}
-
-
-def _shorten(text):
-    """근거 인용을 카드에 맞게 줄인다."""
-    if len(text) <= EVIDENCE_LIMIT:
-        return text
-    return text[:EVIDENCE_LIMIT] + '…'
-
-
-def _document_story(candidate, story_id):
-    """후보가 본 문서에서 Story 하나를 읽는다. 없으면 빈 딕셔너리."""
-    sections = doc.parse_sections(candidate.docs[doc.USER_STORIES])
-    section = sections.get(story_id)
-    return doc.parse_story(section) if section else {}
 
 def download_file(client, token, file_info):
     """Slack 첨부 파일을 바이트로 내려받는다.
@@ -200,36 +166,36 @@ class SlackBot:
     def ask_conflict_choice(self, channel_id, candidate, thread=None):
         """askConflictChoice: 충돌한 요구사항 중 남길 하나를 고르게 한다.
 
-        두 요구사항을 나란히 두 칸으로 보이고, 어느 쪽으로도 유도하지
-        않도록 선택 버튼에는 색을 넣지 않는다.
+        무엇이 부딪히는지와 같은 부분을 먼저 보이고, 선택지마다 다른 부분,
+        고르면 문서가 어떻게 되는지, 그 선택지의 버튼을 붙인다. 어느
+        쪽으로도 유도하지 않도록 선택 버튼에는 색을 넣지 않는다.
 
         Returns:
             게시한 메시지 ts.
         """
-        stories = doc.parse_sections(candidate.docs[doc.USER_STORIES])
-        side_ids = list(candidate.conflict_ids)
-        sides = [EXISTING_LABEL + kit.story_text(
-            story_id, _document_story(candidate, story_id))
-                 for story_id in side_ids]
-        plain = [stories.get(story_id, story_id).strip()
-                 for story_id in side_ids]
+        sides = kit.conflict_sides(candidate)
+        same, differences = kit.compare_stories(
+            [story for _, _, story, _ in sides])
+        reason = candidate.conflict['reason']
+        blocks = [kit.header(CONFLICT_TITLE),
+                  *kit.mrkdwn_sections(CONFLICT_REASON + kit.escape(reason))]
+        if same:
+            blocks += kit.mrkdwn_sections(SAME_LABEL + same)
         value = f'{candidate.id}:{candidate.version}:'
-        buttons = [kit.button(f'select_{index}', value + story_id,
-                              story_id + ' 유지')
-                   for index, story_id in enumerate(side_ids)]
-        if candidate.kind != KIND_CONFLICT:
-            story = candidate.payload['story']
-            sides.append(NEW_LABEL + kit.story_text(candidate.target, story))
-            plain.append(doc.render_story(candidate.target, story).strip())
-            side_ids.append(KEEP_NEW)
-            buttons.append(kit.button('select_new', value + KEEP_NEW,
-                                      '새 요구사항 채택'))
-        reason = '이유: ' + candidate.conflict['reason']
-        blocks = [kit.header(CONFLICT_TITLE), kit.context(kit.escape(reason)),
-                  kit.fields_section(sides, side_ids),
-                  kit.context(CONFLICT_GUIDE), kit.actions(buttons)]
-        text = '\n\n'.join([CONFLICT_TITLE, reason, *plain])
-        return self._post_card(channel_id, text, blocks, thread)
+        plain = [CONFLICT_TITLE, reason]
+        for index, (side, difference) in enumerate(zip(sides, differences)):
+            side_id, label, story, button_label = side
+            name = kit.escape(f"{label} {story.get('title') or ''}".strip())
+            action_id = 'select_new' if side_id == KEEP_NEW else (
+                f'select_{index}')
+            blocks += kit.option_blocks(
+                side_id, f'*{OPTION_NUMBERS[index]} {name}*\n{difference}',
+                kit.conflict_outcome(candidate, side_id),
+                kit.button(action_id, value + side_id, button_label))
+            story_id = candidate.target if side_id == KEEP_NEW else side_id
+            plain.append(doc.render_story(story_id, story).strip())
+        return self._post_card(channel_id, '\n\n'.join(plain), blocks,
+                               thread)
 
     def propose_change(self, channel_id, candidate, thread=None):
         """proposeChange: 무엇이 추가·수정·제외되는지와 승인·거절 버튼을 보인다.
@@ -248,12 +214,11 @@ class SlackBot:
         options = {}
         if thread and candidate.status == CandidateStatus.PENDING:
             options['reply_broadcast'] = True
-        title, scope, body = self._describe_proposal(candidate)
+        title, scope, lead, body = self._describe_proposal(candidate)
         evidence = candidate.payload.get('evidence') or DEFAULT_EVIDENCE
-        files = ' · '.join(candidate.plan)
-        blocks = [kit.header(title), *kit.mrkdwn_sections(body),
-                  kit.context(f'{scope} · 반영 문서: {kit.escape(files)}'),
-                  kit.context('근거: “' + kit.escape(_shorten(evidence))
+        blocks = [kit.header(title), *kit.mrkdwn_sections(lead),
+                  *kit.mrkdwn_sections(body),
+                  kit.context('근거: “' + kit.escape(kit.shorten(evidence))
                               + '”'),
                   kit.actions(buttons)]
         text = f'{title} · {candidate.target}\n{scope}\n근거: {evidence}'
@@ -261,22 +226,25 @@ class SlackBot:
 
     @staticmethod
     def _describe_proposal(candidate):
-        """제안 카드의 제목·승인 범위·본문(mrkdwn)을 만든다.
+        """제안 카드의 제목·승인 범위·반영 안내·본문(mrkdwn)을 만든다.
 
         Returns:
-            (제목, 승인 범위, 본문) 튜플.
+            (제목, 승인 범위, 반영 안내, 본문) 튜플.
         """
+        files = kit.file_names(candidate.plan)
         if candidate.kind != doc.KIND_STORY:
             kind = KIND_LABELS.get(candidate.kind, candidate.kind)
             body = kit.changed_lines(doc.render_diff(candidate.docs,
                                                      candidate.plan))
             title = TECH_TITLE.format(kind=kind, target=candidate.target)
-            return title, TECH_SCOPE, body
+            lead = kit.TECH_LEADS[bool(candidate.payload.get('delete'))]
+            return title, TECH_SCOPE, lead.format(files=files), body
         action = candidate.payload.get('action', 'add')
-        before = _document_story(candidate, candidate.target)
+        before = kit.document_story(candidate, candidate.target)
         story = candidate.payload.get('story') or {}
-        body = STORY_BODIES[action](candidate.target, story, before)
-        return STORY_TITLES[action], STORY_SCOPE, body
+        body = kit.STORY_BODIES[action](candidate.target, story, before)
+        lead = kit.STORY_LEADS[action].format(files=files)
+        return STORY_TITLES[action], STORY_SCOPE, lead, body
 
     def show_added(self, channel_id, candidate, thread=None):
         """showAdded: 추가·수정 반영 완료를 알린다."""

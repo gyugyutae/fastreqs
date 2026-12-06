@@ -427,7 +427,9 @@ class ConflictFlowTest(FlowTestBase):
         _, record = self.analyze_conflicting_candidate()
         self.assertEqual(CandidateStatus.CONFLICTED, record.status)
         self.assertEqual(['US-003'], record.conflict_ids)
-        buttons = self.sent[-1][2]['blocks'][-1]['elements']
+        buttons = [button for block in self.sent[-1][2]['blocks']
+                   if block['type'] == 'actions'
+                   for button in block['elements']]
         values = [button['value'].rsplit(':', 1)[1] for button in buttons]
         self.assertEqual(['US-003', KEEP_NEW], values)
 

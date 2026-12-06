@@ -284,7 +284,10 @@ class SlackBotTest(unittest.TestCase):
                          styles)
         self.assertEqual('header', blocks[0]['type'])
         self.assertEqual('➕ 요구사항 추가', blocks[0]['text']['text'])
-        body = blocks[1]['text']['text']
+        self.assertEqual('section', blocks[1]['type'])
+        self.assertEqual('승인하면 *user-stories.md · prd.md*에 추가됩니다.',
+                         blocks[1]['text']['text'])
+        body = blocks[2]['text']['text']
         self.assertIn('*US-004 월간 보고서*', body)
         self.assertIn('*Why*  ', body)
         self.assertNotIn('비어 있음', body)
@@ -293,7 +296,7 @@ class SlackBotTest(unittest.TestCase):
     def test_missing_field_marked_empty(self):
         self.record.payload['story']['why'] = ''
         self.bot.propose_change('C1', self.record)
-        body = self.sent[0][2]['blocks'][1]['text']['text']
+        body = self.sent[0][2]['blocks'][2]['text']['text']
         self.assertIn('*Why*  ⚠️ *비어 있음*', body)
 
     def test_delete_card_strikes_existing_story(self):
@@ -302,7 +305,9 @@ class SlackBotTest(unittest.TestCase):
         self.bot.propose_change('C1', self.record)
         blocks = self.sent[0][2]['blocks']
         self.assertEqual('➖ 요구사항 제외', blocks[0]['text']['text'])
-        body = blocks[1]['text']['text']
+        self.assertEqual('승인하면 *user-stories.md · prd.md*에서 빠집니다.',
+                         blocks[1]['text']['text'])
+        body = blocks[2]['text']['text']
         self.assertIn('~*US-003 CSV 내보내기*~', body)
         self.assertIn('~*Who*  팀 관리자~', body)
 
@@ -359,16 +364,19 @@ class SlackBotTest(unittest.TestCase):
                                 'reason': '동시에 불가'}
         self.bot.ask_conflict_choice('C1', self.record)
         _, text, options = self.sent[0]
-        labels = [button['text']['text']
-                  for button in options['blocks'][-1]['elements']]
-        self.assertEqual(['US-003 유지', '새 요구사항 채택'], labels)
-        styles = {button.get('style')
-                  for button in options['blocks'][-1]['elements']}
-        self.assertEqual({None}, styles)
-        sides = options['blocks'][2]
-        self.assertEqual('sides:US-003,new', sides['block_id'])
-        self.assertIn('*기존 요구사항*', sides['fields'][0]['text'])
-        self.assertIn('*새 요구사항*', sides['fields'][1]['text'])
+        blocks = {block.get('block_id'): block for block in options['blocks']}
+        buttons = [blocks['pick:US-003']['elements'][0],
+                   blocks['pick:new']['elements'][0]]
+        self.assertEqual(['기존 US-003 유지', '새 요구사항 채택'],
+                         [button['text']['text'] for button in buttons])
+        self.assertEqual({None}, {button.get('style') for button in buttons})
+        self.assertIn('*① 기존 US-003 CSV 내보내기*',
+                      blocks['side:US-003']['text']['text'])
+        self.assertIn('*② 새 요구사항 US-004 월간 보고서*',
+                      blocks['side:new']['text']['text'])
+        self.assertIn('*US-004 추가* · *US-003 제외*',
+                      blocks['if:new']['text']['text'])
+        self.assertIn('문서 그대로', blocks['if:US-003']['text']['text'])
         self.assertIn('## US-003 CSV 내보내기', text)
         self.assertIn('## US-004 월간 보고서', text)
 
@@ -384,11 +392,15 @@ class SlackBotTest(unittest.TestCase):
                 'message': message,
                 'actions': [{'value': 'c1:2:new'}]}
         self.bot._decide(body, client, lambda _: '승인 반영 완료: x')
-        sides = client.chat_update.call_args.kwargs['blocks'][2]['fields']
-        self.assertTrue(sides[0]['text'].startswith('🗑️ *제외*'))
-        self.assertIn('~*US-003 CSV 내보내기*~', sides[0]['text'])
-        self.assertTrue(sides[1]['text'].startswith('✅ *남김*'))
-        self.assertNotIn('~', sides[1]['text'])
+        blocks = client.chat_update.call_args.kwargs['blocks']
+        texts = {block.get('block_id'): block.get('text', {}).get('text')
+                 for block in blocks}
+        self.assertTrue(texts['side:US-003'].startswith('🗑️ *제외*'))
+        self.assertIn('~*① 기존 US-003 CSV 내보내기*~', texts['side:US-003'])
+        self.assertTrue(texts['side:new'].startswith('✅ *남김*'))
+        self.assertNotIn('~', texts['side:new'])
+        self.assertNotIn('if:new', texts)
+        self.assertNotIn('actions', {block['type'] for block in blocks})
 
 
 class CandidateRecordTest(unittest.TestCase):
