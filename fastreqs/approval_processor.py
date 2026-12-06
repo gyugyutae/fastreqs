@@ -33,10 +33,31 @@ STALE_STORY_REFUSAL = ('관련 Story가 바뀌었습니다. '
                        '기술 변경안을 다시 검토해주세요.')
 REFRESHED_NOTICE = ('문서가 변경되어 새 미리보기를 만들었습니다. '
                     '다시 승인해주세요.')
+SAVE_FAILED_PREFIX = '저장 실패. 이전 상태를 유지/복구했습니다. '
+RETRY_APPROVAL_NOTICE = '다시 승인할 수 있습니다.'
+RETRY_SELECTION_NOTICE = '다시 선택할 수 있습니다.'
 STALE_CONFLICT_REFUSAL = ('문서가 바뀌어 충돌 정보가 오래되었습니다. '
                           '다시 확인해주세요.')
 TECH_DELETE_PAYLOAD = {'action': 'delete', 'spec_change': '',
                        'adr_change': None}
+
+
+def _rolled_back_status(record):
+    """저장을 되돌린 후보가 돌아갈 결정 대기 상태를 돌려준다.
+
+    저장 실패 롤백과 재시작 복구가 같은 규칙을 쓴다. 충돌 선택에서 온
+    후보(충돌 정보가 있는 후보)는 다시 선택을 기다리고, 나머지는 승인을
+    기다린다.
+
+    Args:
+        record: 저장을 되돌린 후보(CandidateRecord).
+
+    Returns:
+        CandidateStatus.CONFLICTED 또는 CandidateStatus.PENDING.
+    """
+    if record.conflict:
+        return CandidateStatus.CONFLICTED
+    return CandidateStatus.PENDING
 
 
 def is_final_decision(message):
@@ -269,22 +290,21 @@ class ApprovalProcessor:
 
     def _record_save_failure(self, operation, record, failure):
         """저장 실패 결과를 저널과 후보에 기록하고 안내 메시지를 돌려준다."""
-        restored = (CandidateStatus.CONFLICTED if record.conflict
-                    else CandidateStatus.PENDING)
         with self.store.transaction():
             if failure.recovery_required:
                 operation['state'] = OPERATION_RECOVERY_REQUIRED
                 record.status = CandidateStatus.APPLY_FAILED
             else:
                 operation['state'] = OPERATION_ROLLED_BACK
-                record.status = restored
+                record.status = _rolled_back_status(record)
             self.store.put('operation', operation)
             self.store.put_candidate(record)
         if failure.recovery_required:
             return ('부분 반영: 복구 필요 파일을 확인해주세요: '
                     + ', '.join(failure.written))
-        return ('저장 실패. 이전 상태를 유지/복구했습니다. '
-                '다시 승인할 수 있습니다.')
+        if record.status == CandidateStatus.CONFLICTED:
+            return SAVE_FAILED_PREFIX + RETRY_SELECTION_NOTICE
+        return SAVE_FAILED_PREFIX + RETRY_APPROVAL_NOTICE
 
     # ----- 기술 문서 후속 변경 -----
 
@@ -394,7 +414,7 @@ class ApprovalProcessor:
             elif all(documents[name] == operation['before'][name]
                      for name in after):
                 operation['state'] = OPERATION_ROLLED_BACK
-                record.status = CandidateStatus.PENDING
+                record.status = _rolled_back_status(record)
             else:
                 operation['state'] = OPERATION_RECOVERY_REQUIRED
                 record.status = CandidateStatus.APPLY_FAILED

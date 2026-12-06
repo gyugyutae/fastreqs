@@ -6,18 +6,20 @@
 | 설계 클래스 | 모듈(`fastreqs/`) | 책임·계약 |
 |---|---|---|
 | SlackBot «View» | slack_bot.py | Bolt Socket Mode, 이벤트·버튼 수신, 파일 다운로드, 메시지 블록 구성. 유일한 화면. 업무 판단은 컨트롤러에 위임 |
-| RequirementController «Controller» | controller.py | 설계 오퍼레이션(collectChat, startAnalysis, onApproved, onRejected, onSelected, checkAllConflicts)을 받아 아래 세 부품에 위임 |
+| (SlackBot 보조) | slack_blocks.py | Block Kit 블록 조립 함수(카드 제목·작은 글씨·코드 블록·버튼 색, 결정 후 처리자·시각 표시). 모양만 만들고 내용·판단은 SlackBot이 정한다 |
+| (SlackBot 보조) | conflict_blocks.py | 충돌 카드의 선택지(기존 유지·새 요구사항/수정안 채택)와 고르면 생길 결과 문구. 후보가 추가인지 수정인지에 따라 문구를 고른다 |
+| RequirementController «Controller» | controller.py | 설계 오퍼레이션(collectChat, startAnalysis, onApproved, onRejected, onSelected, checkAllConflicts, retryAnalysis, resumeOpenCandidates, recoverPendingOperations)을 받아 아래 세 부품에 위임(resumeOpenCandidates는 열린 후보를 직접 다시 보임) |
 | ChatCollector | chat_collector.py | 사용자 메시지 필터, 회의록 파일 검사(음성 파일은 분석 서비스로 전사 후 같은 경로), 스레드 답글 분류, 시작 조건(분석 요청·종료 키워드·충돌 확인) 판별 |
 | AnalysisRunner | analysis_runner.py | 입력 경로별 단일 분석·후속 요청, 문서 스냅샷, 대상 없음 처리, 충돌 검사 요청, 후보 생성·교체, 전체 충돌 확인 |
 | ApprovalProcessor | approval_processor.py | 승인·거절·충돌 선택 검증, 작업 저널, 저장, 기술 후보 후속 생성, 재시작 복구 |
 | (공유) | controller_context.py | 세 부품이 함께 쓰는 저장소·분석·리포지토리·화면 참조와 채널별 잠금 |
 | RequirementAnalysisService «Model» | analysis_service.py | 프롬프트 구성, 후보 추출, 결과 검증, Why 근거 검사, 요구사항 충돌 검사(유일한 위치), 음성 회의록 전사(transcribe_meeting). 파일 쓰기·승인 권한 없음 |
-| LlmClient «Model» | ports.py(인터페이스), llm_client.py | OpenRouter HTTP 호출(JSON 완성, 오디오 입력 전사), 재시도 1회, Retry-After |
+| LlmClient «Model» | ports.py(인터페이스), llm_client.py | OpenRouter HTTP 호출(JSON 완성, 오디오 입력 전사), 재시도 1회, Retry-After. GeminiClient는 같은 요청을 Gemini API(OpenAI 호환 주소)로 보낸다(`LLM_PROVIDER=gemini`). ClaudeCliClient는 로그인된 `claude -p`로 JSON 완성을 받고 전사는 GeminiClient에 맡긴다(`LLM_PROVIDER=claude-cli`) |
 | RequirementDocumentRepository «Model» | document_repository.py | 채널 폴더 문서 조회·존재 확인·저장(추가·수정·삭제 공통 save), 저장 실패 롤백 |
 | RequirementDocument «Model» | documents.py | Markdown 파싱·참조 검사·부분 패치·충돌 해소 패치·미리보기·해시 |
 | Candidate / Requirement / Conflict | records.py, models.py | 후보 레코드·상태(CandidateStatus), 결정 요청(Decision), LLM 출력 스키마(Candidate, Story, Conflict) |
 | (영속성) | store.py | SQLite records 테이블 트랜잭션, ID 예약, 대화 이벤트 순번 |
-| (설정·실행) | config.py, runtime.py, \_\_main\_\_.py, replay.py | 환경설정, 단일 프로세스 잠금, CLI 명령, 오프라인 모의 데모 |
+| (설정·실행) | config.py, runtime.py, \_\_main\_\_.py, replay.py | 환경설정, 단일 프로세스 잠금, CLI 명령(시연 초기화 reset-demo 포함), 오프라인 모의 데모 |
 
 의존 방향: slack_bot → controller → (chat_collector, analysis_runner, approval_processor) → (analysis_service, document_repository, store) → (llm_client, documents, models, records). 컨트롤러는 화면과 분석 서비스를 `ports.py`의 Protocol로만 안다. 구체 클래스는 `slack_bot.build_controller()`에서 조립한다.
 네트워크 호출(LLM) 중에는 DB 트랜잭션이나 채널 잠금을 잡지 않는다. 충돌 검사도 트랜잭션 밖에서 한다. 채널별 반영 잠금은 관련 파일 읽기·버전 검증·저장을 묶는다.

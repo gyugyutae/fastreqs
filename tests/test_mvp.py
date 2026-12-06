@@ -262,6 +262,22 @@ class RequirementFlowTest(FlowTestBase):
         self.assertIn('월간 보고서가 필요합니다',
                       str(controller.analyzer.calls))
 
+    def test_same_audio_reuses_cached_transcript(self):
+        controller = self.make_controller()
+        fake = FakeTranscriber(['월간 보고서가 필요합니다'])
+        controller.analyzer.llm_client = fake
+        upload = {'channel': 'C1', 'user': 'U1', 'ts': '2',
+                  'subtype': 'file_share',
+                  'files': [{'id': 'F1', 'name': 'a.mp3', 'size': 9}]}
+        controller.collect_chat('T1', upload, lambda _: b'audio')
+        self.store.clear_except(('binding', 'transcript'))
+        controller.collect_chat('T1', {**upload, 'ts': '3'},
+                                lambda _: b'audio')
+        self.assertEqual(['mp3'], fake.formats)
+        sources = [source for source in self.store.find_all('source')
+                   if source['content']]
+        self.assertIn('월간 보고서가 필요합니다', sources[0]['content'])
+
     def test_audio_transcription_failure_creates_no_source(self):
         controller = self.make_controller()
         controller.analyzer.llm_client = FakeTranscriber([''])
@@ -427,7 +443,9 @@ class ConflictFlowTest(FlowTestBase):
         _, record = self.analyze_conflicting_candidate()
         self.assertEqual(CandidateStatus.CONFLICTED, record.status)
         self.assertEqual(['US-003'], record.conflict_ids)
-        buttons = self.sent[-1][2]['blocks'][-1]['elements']
+        buttons = [button for block in self.sent[-1][2]['blocks']
+                   if block['type'] == 'actions'
+                   for button in block['elements']]
         values = [button['value'].rsplit(':', 1)[1] for button in buttons]
         self.assertEqual(['US-003', KEEP_NEW], values)
 
@@ -450,6 +468,43 @@ class ConflictFlowTest(FlowTestBase):
         spec = self.store.find_candidates(kind=doc.KIND_SPEC)[0]
         self.assertEqual('US-003', spec.target)
 
+    def test_restart_restores_conflicted_choice(self):
+        # 충돌 선택 저장 중 프로세스가 멈추면(applying), 재시작 복구가
+        # 문서가 그대로인 것을 확인하고 선택 대기(conflicted)로 되돌린다.
+        controller, record = self.analyze_conflicting_candidate()
+        before = self.read()
+        crash = RuntimeError('저장 중 프로세스 중단')
+        with patch.object(RequirementDocumentRepository, 'save',
+                          side_effect=crash):
+            with self.assertRaises(RuntimeError):
+                controller.on_selected(self.decision(record), KEEP_NEW)
+        self.assertEqual(CandidateStatus.APPLYING, self.status_of(record))
+        restarted = self.make_controller()
+        restarted.recover_pending_operations()
+        self.assertEqual(before, self.read())
+        self.assertEqual(CandidateStatus.CONFLICTED, self.status_of(record))
+        operation = self.store.find_all('operation')[0]
+        self.assertEqual('rolled_back', operation['state'])
+        result = restarted.on_selected(self.decision(record), KEEP_NEW)
+        self.assertIn('승인 반영 완료', result)
+
+    def test_conflict_save_failure_asks_to_select_again(self):
+        # 충돌 선택 저장이 롤백되면 선택 대기로 돌아가고 '다시 선택'을 안내한다.
+        controller, record = self.analyze_conflicting_candidate()
+        before = self.read()
+        original = doc.atomic_write
+
+        def failing(path, content):
+            if Path(path).name == doc.PRD:
+                raise OSError('disk')
+            original(path, content)
+
+        with patch('fastreqs.documents.atomic_write', side_effect=failing):
+            result = controller.on_selected(self.decision(record), KEEP_NEW)
+        self.assertIn('다시 선택', result)
+        self.assertEqual(before, self.read())
+        self.assertEqual(CandidateStatus.CONFLICTED, self.status_of(record))
+
     def test_approve_button_cannot_skip_choice(self):
         controller, record = self.analyze_conflicting_candidate()
         before = self.read()
@@ -468,6 +523,16 @@ class ConflictFlowTest(FlowTestBase):
         stories = doc.parse_sections(self.read()[doc.USER_STORIES])
         self.assertIn('US-001', stories)
         self.assertNotIn('US-003', stories)
+
+    def test_full_scan_runs_once_for_message_and_mention_events(self):
+        controller = self.make_controller()
+        event = {'channel': 'C1', 'user': 'U1', 'ts': '7',
+                 'text': '<@BOT> 충돌 확인'}
+        controller.collect_chat('T1', dict(event))
+        controller.collect_chat('T1', dict(event))
+        replies = [sent for sent in self.sent
+                   if sent[1] == '요구사항 충돌이 없습니다.']
+        self.assertEqual(1, len(replies))
 
     def test_full_scan_without_conflict(self):
         controller = self.make_controller()

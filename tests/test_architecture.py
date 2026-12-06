@@ -2,7 +2,8 @@
 
 CLAUDE.md의 규칙을 사람이 기억하지 않아도 지켜지도록, 어기면 실패한다.
 - 설계 오퍼레이션(camelCase)마다 같은 이름의 snake_case 메서드가 있다.
-- 시퀀스 다이어그램의 호출 메시지는 클래스 다이어그램의 오퍼레이션이다.
+- 시퀀스 다이어그램의 호출 메시지는 받는 라이프라인 클래스의 오퍼레이션이다.
+- 상태기계 전이의 이벤트·동작은 클래스 오퍼레이션이고, 상태는 코드와 같다.
 - 충돌 검사, 화면 표시, 문서 쓰기는 각각 한 곳에만 있다.
 - 컨트롤러 계층은 Slack·HTTP 구체 모듈을 import하지 않는다(DIP).
 - 모든 코드 모듈은 code-architecture.md에 적혀 있다.
@@ -18,6 +19,8 @@ import shutil
 import subprocess
 import unittest
 from pathlib import Path
+
+from fastreqs.records import CandidateStatus
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / 'fastreqs'
@@ -36,6 +39,8 @@ DESIGN_TO_CODE = {
     'RequirementAnalysisService': ('analysis_service',
                                    'RequirementAnalysisService'),
     'LlmClient': ('llm_client', 'OpenRouterClient'),
+    'GeminiClient': ('llm_client', 'GeminiClient'),
+    'ClaudeCliClient': ('llm_client', 'ClaudeCliClient'),
     'RequirementDocumentRepository': ('document_repository',
                                       'RequirementDocumentRepository'),
     'RequirementDocument': ('documents', None),
@@ -53,7 +58,18 @@ STATUS_PHRASES = re.compile(
 MERMAID = re.compile(r'```mermaid\n(.*?)```', re.S)
 CLASS_HEADER = re.compile(r'^\s*class (\w+)', re.M)
 OPERATION = re.compile(r'^\s*\+(\w+)\(', re.M)
-CALL_MESSAGE = re.compile(r'->>[+-]?\w+: (\w+)\(')
+LIFELINE = re.compile(r'^\s*(?:participant|actor) (\w+) as (.+)$', re.M)
+MESSAGE = re.compile(r'^\s*(?P<sender>\w+)(?P<arrow>-->>|->>)[+-]?'
+                     r'(?P<receiver>\w+):\s*(?P<text>.*)$')
+RETURN_ARROW = '-->>'
+CALL_TEXT = re.compile(r'^(\w+)\(')
+ARROW_LINE = re.compile(r'^\s*\w+\s*-{1,2}(?:>>|>|x|\))')
+TRANSITION = re.compile(r'^\s*(\S+?)\s*-->\s*(\S+?)(?:\s*:\s*(.*?))?\s*$')
+STATE_ARROW = '-->'
+CHOICE_STATE = re.compile(r'^\s*state (\w+) <<choice>>', re.M)
+PSEUDO_STATE = '[*]'
+OPERATION_BASIS = re.compile(r'### 연산 근거\n(.*?)\n## ', re.S)
+WORD = re.compile(r'\w+')
 
 
 def to_snake(name):
@@ -64,6 +80,39 @@ def to_snake(name):
 def mermaid_blocks():
     """design.md의 Mermaid 블록 목록(첫 번째가 클래스 다이어그램)."""
     return MERMAID.findall(DESIGN.read_text(encoding='utf-8'))
+
+
+def diagrams_of(kind):
+    """design.md에서 kind(sequenceDiagram 등)로 시작하는 Mermaid 블록."""
+    return [block for block in mermaid_blocks()
+            if block.lstrip().startswith(kind)]
+
+
+def lifeline_classes(diagram):
+    """시퀀스의 라이프라인 별칭 -> 클래스 이름(액터는 None)."""
+    classes = {}
+    for alias, label in LIFELINE.findall(diagram):
+        _, _, class_name = label.partition(':')
+        classes[alias] = class_name.strip() or None
+    return classes
+
+
+def unparsed_lines(diagram, arrow_pattern, line_pattern):
+    """화살표가 있는데 검사용 정규식에 맞지 않는 줄(검사를 피한 줄)."""
+    return [line.strip() for line in diagram.splitlines()
+            if arrow_pattern(line) and not line_pattern.match(line)]
+
+
+def call_messages(diagram):
+    """시퀀스의 호출 메시지 (보낸 쪽, 받는 클래스, 메시지 글) 목록."""
+    classes = lifeline_classes(diagram)
+    calls = []
+    for line in diagram.splitlines():
+        match = MESSAGE.match(line)
+        if match and match['arrow'] != RETURN_ARROW:
+            calls.append((match['sender'], classes.get(match['receiver']),
+                          match['text']))
+    return calls
 
 
 def design_operations():
@@ -139,12 +188,60 @@ class DesignCodeNamingTest(unittest.TestCase):
             for operation in operations:
                 self.assertRegex(operation, r'^[a-z][A-Za-z]*$')
 
-    def test_sequence_messages_are_class_operations(self):
-        known = {op for ops in design_operations().values() for op in ops}
-        unknown = set()
-        for diagram in mermaid_blocks()[1:]:
-            unknown |= set(CALL_MESSAGE.findall(diagram)) - known
-        self.assertFalse(unknown, f'클래스 다이어그램에 없는 메시지: {unknown}')
+    def test_sequence_messages_are_receiver_operations(self):
+        # 액터가 보내는 메시지·자기 호출 포함. 반환(점선)만 뺀다.
+        operations = design_operations()
+        diagrams = diagrams_of('sequenceDiagram')
+        self.assertTrue(diagrams, '시퀀스 다이어그램이 없다')
+        wrong = []
+        for diagram in diagrams:
+            # ->>·-->> 밖의 화살표나 형식이 다른 줄은 검사를 피하므로 막는다.
+            wrong += unparsed_lines(diagram, ARROW_LINE.match, MESSAGE)
+            calls = call_messages(diagram)
+            self.assertTrue(calls, f'호출 메시지가 없는 시퀀스: {diagram[:60]}')
+            for sender, receiver, text in calls:
+                call = CALL_TEXT.match(text)
+                name = call[1] if call else text
+                if name not in operations.get(receiver, ()):
+                    wrong.append(f'{sender} -> {receiver}: {text}')
+        self.assertFalse(wrong, f'받는 클래스에 없는 메시지: {wrong}')
+
+    def test_state_transitions_use_class_operations(self):
+        # 이벤트는 시퀀스나 연산 근거 표에 나오는 오퍼레이션, 동작은 화면 연산.
+        operations = design_operations()
+        view_ops = set(operations['SlackBot'])
+        basis = OPERATION_BASIS.search(DESIGN.read_text(encoding='utf-8'))
+        documented = set(WORD.findall(basis[1])) if basis else set()
+        for diagram in diagrams_of('sequenceDiagram'):
+            documented |= {CALL_TEXT.match(text)[1]
+                           for _, _, text in call_messages(diagram)
+                           if CALL_TEXT.match(text)}
+        known = {op for ops in operations.values() for op in ops}
+        (diagram,) = diagrams_of('stateDiagram')
+        choices = set(CHOICE_STATE.findall(diagram))
+        states = set()
+        wrong = unparsed_lines(diagram, lambda line: STATE_ARROW in line,
+                               TRANSITION)
+        transitions = [TRANSITION.match(line).groups('')
+                       for line in diagram.splitlines()
+                       if TRANSITION.match(line)]
+        for source, target, label in transitions:
+            states |= {source, target} - {PSEUDO_STATE} - choices
+            if source in choices:
+                if not label.startswith('['):
+                    wrong.append(f'{source} -> {target}: 가드 없음')
+                continue
+            if target == PSEUDO_STATE and not label:
+                continue
+            event, _, action = label.partition('/')
+            name = event.split('[')[0].strip()
+            if name not in known & documented:
+                wrong.append(f'{source} -> {target}: 이벤트 {name!r}')
+            wrong += [f'{source} -> {target}: 동작 {item!r}'
+                      for item in action.split('·')
+                      if item.strip() and item.strip() not in view_ops]
+        self.assertEqual({status.value for status in CandidateStatus}, states)
+        self.assertFalse(wrong, f'상태기계 규칙 위반: {wrong}')
 
     def test_operation_defined_in_one_view_only(self):
         operations = design_operations()

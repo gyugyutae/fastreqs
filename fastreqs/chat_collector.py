@@ -9,7 +9,7 @@ import hashlib
 
 from . import documents as doc
 from .records import CandidateStatus
-from .store import binding_key
+from .store import TRANSCRIPT_KIND, binding_key
 
 MEETING_FILE_SUFFIX = '.md'
 MAX_MEETING_FILE_BYTES = 1_000_000
@@ -119,6 +119,19 @@ class ChatCollector:
         """봇 멘션과 키워드가 함께 있는 명시 요청인지 돌려준다."""
         return f'<@{self.context.settings.bot_id}>' in text and keyword in text
 
+    def _first_command(self, binding_id, ts):
+        """같은 명령 메시지를 처음 받았는지 기록하고 돌려준다.
+
+        Slack은 봇 멘션 하나를 message와 app_mention 두 이벤트로 보내므로
+        메시지 ts로 한 번만 처리한다.
+        """
+        command_id = binding_id + ':' + ts
+        with self.store.transaction():
+            if self.store.find_all('command', id=command_id):
+                return False
+            self.store.put('command', {'id': command_id})
+        return True
+
     def collect(self, workspace_id, event, download=None):
         """Slack 메시지 하나를 처리한다.
 
@@ -139,7 +152,8 @@ class ChatCollector:
         text = event.get('text', '')
         if (not event.get('thread_ts')
                 and self._mentions_bot_with(text, CONFLICT_KEYWORD)):
-            self.check_all_conflicts(binding_id)
+            if self._first_command(binding_id, event['ts']):
+                self.check_all_conflicts(binding_id)
             return
         related, thread, file_source = self._find_thread_context(
             binding_id, event.get('thread_ts'), text)
@@ -160,15 +174,20 @@ class ChatCollector:
         if audio_format is None:
             return read_meeting_file(files, download), None
         audio = read_audio_file(files[0], download)
-        # shortcut: 같은 음성을 다시 올려도 전사는 한 번 더 한다. 비용이 문제면
-        # 전사 전에 해시로 기존 경로를 찾는다.
+        digest = hashlib.sha256(audio).hexdigest()
+        # 같은 음성 파일은 전사 결과를 다시 쓴다(무료 등급 호출 한도 절약).
+        cached = self.store.find_all(TRANSCRIPT_KIND, id=digest)
+        if cached:
+            return cached[0]['text'], digest
         try:
             content = self.context.analyzer.transcribe_meeting(audio,
                                                                audio_format)
         except RuntimeError as error:
             # 전사 오류 문구만 사용자에게 보인다(다른 RuntimeError는 숨김).
             raise ValueError(str(error)) from None
-        return content, hashlib.sha256(audio).hexdigest()
+        with self.store.transaction():
+            self.store.put(TRANSCRIPT_KIND, {'id': digest, 'text': content})
+        return content, digest
 
     def _save_meeting_file(self, binding_id, channel_id, event, download):
         """업로드된 회의록(.md 또는 음성)을 새 입력 경로로 저장한다."""

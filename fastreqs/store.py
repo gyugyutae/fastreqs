@@ -41,6 +41,10 @@ def binding_key(workspace_id, channel_id):
     return workspace_id + '/' + channel_id
 
 
+# 음성 파일 해시 → 전사한 회의록. 데모 초기화(reset-demo)에서도 남긴다.
+TRANSCRIPT_KIND = 'transcript'
+
+
 class StateStore:
     """종류(kind)와 ID로 JSON 레코드를 저장·조회한다.
 
@@ -84,6 +88,14 @@ class StateStore:
         self.db.execute(
             'INSERT OR REPLACE INTO records VALUES(?, ?, ?)',
             (kind, record['id'], data))
+
+    def clear_except(self, kinds):
+        """주어진 종류만 남기고 레코드를 모두 지운다(데모 초기화용)."""
+        marks = ', '.join('?' for _ in kinds)
+        with self.transaction():
+            self.db.execute(
+                f'DELETE FROM records WHERE kind NOT IN ({marks})',
+                tuple(kinds))
 
     def delete(self, kind, record_id):
         """레코드 하나를 지운다."""
