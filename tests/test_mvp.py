@@ -452,6 +452,43 @@ class ConflictFlowTest(FlowTestBase):
         spec = self.store.find_candidates(kind=doc.KIND_SPEC)[0]
         self.assertEqual('US-003', spec.target)
 
+    def test_restart_restores_conflicted_choice(self):
+        # 충돌 선택 저장 중 프로세스가 멈추면(applying), 재시작 복구가
+        # 문서가 그대로인 것을 확인하고 선택 대기(conflicted)로 되돌린다.
+        controller, record = self.analyze_conflicting_candidate()
+        before = self.read()
+        crash = RuntimeError('저장 중 프로세스 중단')
+        with patch.object(RequirementDocumentRepository, 'save',
+                          side_effect=crash):
+            with self.assertRaises(RuntimeError):
+                controller.on_selected(self.decision(record), KEEP_NEW)
+        self.assertEqual(CandidateStatus.APPLYING, self.status_of(record))
+        restarted = self.make_controller()
+        restarted.recover_pending_operations()
+        self.assertEqual(before, self.read())
+        self.assertEqual(CandidateStatus.CONFLICTED, self.status_of(record))
+        operation = self.store.find_all('operation')[0]
+        self.assertEqual('rolled_back', operation['state'])
+        result = restarted.on_selected(self.decision(record), KEEP_NEW)
+        self.assertIn('승인 반영 완료', result)
+
+    def test_conflict_save_failure_asks_to_select_again(self):
+        # 충돌 선택 저장이 롤백되면 선택 대기로 돌아가고 '다시 선택'을 안내한다.
+        controller, record = self.analyze_conflicting_candidate()
+        before = self.read()
+        original = doc.atomic_write
+
+        def failing(path, content):
+            if Path(path).name == doc.PRD:
+                raise OSError('disk')
+            original(path, content)
+
+        with patch('fastreqs.documents.atomic_write', side_effect=failing):
+            result = controller.on_selected(self.decision(record), KEEP_NEW)
+        self.assertIn('다시 선택', result)
+        self.assertEqual(before, self.read())
+        self.assertEqual(CandidateStatus.CONFLICTED, self.status_of(record))
+
     def test_approve_button_cannot_skip_choice(self):
         controller, record = self.analyze_conflicting_candidate()
         before = self.read()
