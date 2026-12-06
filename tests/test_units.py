@@ -197,6 +197,12 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual('u', run.call_args.kwargs['input'])
         self.assertIn('--json-schema', run.call_args.args[0])
 
+    def test_gemini_rejects_m4a_with_hint(self):
+        client = GeminiClient(self.make_config(provider='gemini',
+                                               model='gemini-3.5-flash'))
+        with self.assertRaisesRegex(RuntimeError, 'mp3'):
+            client.transcribe('i', b'a', 'm4a')
+
     def test_claude_cli_without_gemini_key_rejects_audio(self):
         client = ClaudeCliClient(self.make_config(provider='claude-cli',
                                                   model='sonnet', api_key=''))

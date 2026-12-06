@@ -34,6 +34,9 @@ MIN_RETRY_DELAY_SECONDS = 1
 MAX_RETRY_DELAY_SECONDS = 60
 HTTP_ERROR_THRESHOLD = 400
 CLAUDE_COMMAND = 'claude'
+GEMINI_AUDIO_FORMATS = ('mp3', 'wav')
+GEMINI_FORMAT_ERROR = ('Gemini 전사는 mp3·wav 파일만 받습니다. '
+                       'mp3로 바꿔 다시 올려주세요.')
 CLAUDE_TIMEOUT_SECONDS = 180
 NO_CLAUDE = ('Claude Code CLI(claude)를 찾지 못했습니다. '
              '설치·로그인을 확인해주세요.')
@@ -179,6 +182,16 @@ class GeminiClient(OpenRouterClient):
 
     api_url = GEMINI_API_URL
     provider_name = 'Gemini'
+
+    def transcribe(self, instruction, audio, audio_format):
+        """Gemini가 받는 형식(mp3·wav)인지 확인하고 전사한다.
+
+        Raises:
+            RuntimeError: 형식이 mp3·wav가 아니거나 호출이 실패한 경우.
+        """
+        if audio_format not in GEMINI_AUDIO_FORMATS:
+            raise RuntimeError(GEMINI_FORMAT_ERROR)
+        return super().transcribe(instruction, audio, audio_format)
 
     @staticmethod
     def _provider_options():
